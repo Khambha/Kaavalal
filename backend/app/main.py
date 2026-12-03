@@ -166,6 +166,16 @@ if "ix_resource_items_district" not in resource_indexes:
 
 # Add SOS-to-shelter linkage to existing local databases.
 help_request_columns = {column["name"] for column in inspect(engine).get_columns("help_requests")}
+if "request_type" not in help_request_columns:
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE help_requests ADD COLUMN request_type VARCHAR(20) NOT NULL DEFAULT 'incident'"))
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE help_requests SET request_type = 'sos' WHERE emergency_type = 'Other' AND urgency = 'Critical' AND situation_description LIKE 'SOS request.%'"))
+help_request_columns = {column["name"] for column in inspect(engine).get_columns("help_requests")}
+help_request_indexes = {index["name"] for index in inspect(engine).get_indexes("help_requests")}
+if "ix_help_requests_request_type" not in help_request_indexes:
+    with engine.begin() as connection:
+        connection.execute(text("CREATE INDEX ix_help_requests_request_type ON help_requests (request_type)"))
 if "shelter_id" not in help_request_columns:
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE help_requests ADD COLUMN shelter_id INTEGER NULL"))

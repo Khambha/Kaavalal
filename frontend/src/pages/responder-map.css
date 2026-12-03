@@ -45,3 +45,29 @@
 .responder-resource-controls button:disabled{opacity:.45;cursor:not-allowed}
 @media(max-width:700px){.responder-map-panel{padding:13px}.responder-map-toolbar span{width:100%;margin:2px 0 0}.responder-map-canvas{height:62vh;min-height:360px}}
 @media(max-width:700px){.urgent-notification-heading{align-items:flex-start}.urgent-notification-heading>button{padding:7px}.urgent-notification-list{margin-left:0}.urgent-notification-list article{align-items:flex-start}.urgent-notification-list button{align-self:center}}
+
+/* Responder map controls follow Kaavalal's black, white, and red service theme.
+   Hazard layer colors remain mapped to their risk levels for clarity. */
+.responder-console .responder-map-panel{border-color:#dedee2;background:#fff;color:#19191c;box-shadow:0 4px 16px #19191c08}
+.responder-console .responder-map-toolbar button{border-color:#dedee2;background:#fff;color:#29292e}
+.responder-console .responder-map-toolbar button:hover{border-color:#d5a2a9;background:#fff8f9;color:#a91629}
+.responder-console .responder-map-toolbar button.active{border-color:#d51f35;background:#d51f35;color:#fff}
+.responder-console .responder-map-toolbar button:focus-visible{outline:3px solid #d51f3540;outline-offset:2px}
+.responder-console .responder-map-toolbar>span{color:#66666d}
+.responder-console .responder-map-toolbar .map-layer-count{display:inline-grid;place-items:center;width:auto;min-width:21px;height:21px;margin:0 0 0 5px;padding:0 5px;border-radius:999px;background:#eeeeef;color:#44444a;font-size:10px;font-weight:800;line-height:1}
+.responder-console .responder-map-toolbar button.active .map-layer-count{background:#fff;color:#a91629}
+.responder-console .responder-map-note{padding:9px 11px;border-left:3px solid #d51f35;border-radius:0 7px 7px 0;background:#fff1f3;color:#79202b;line-height:1.45}
+.responder-console .responder-map-canvas .leaflet-bar a{color:#19191c}
+.responder-console .responder-map-canvas .leaflet-bar a:hover{background:#fff0f2;color:#a91629}
+.responder-console .responder-map-canvas .leaflet-popup-content-wrapper{border-top:3px solid #d51f35;color:#252529}
+.responder-console .responder-map-canvas .people-popup-description{color:#4f4f56}
+.responder-console .responder-map-canvas .people-popup-badge{background:#fff0f2!important;color:#a91629!important}
+.responder-console .responder-map-canvas .people-pin{border:2px solid #fff;background:#d51f35;box-shadow:0 0 0 2px #19191c,0 2px 6px #0004}
+.responder-map-selection{display:flex;align-items:center;gap:12px;margin-top:12px;padding:13px 15px;border:1px solid #dedee2;border-left:4px solid #d51f35;border-radius:10px;background:#fff}
+.responder-map-selection>div{min-width:0;flex:1}
+.map-selection-kicker{color:#a91629;font-size:9px;font-weight:850;letter-spacing:.1em;text-transform:uppercase}
+.responder-map-selection h3{margin:3px 0;color:#19191c;font-size:14px;font-weight:850}
+.responder-map-selection p{margin:0;color:#626269;font-size:11px;line-height:1.4}
+.responder-map-selection>a,.responder-map-selection .map-selection-primary{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:8px 11px;border:1px solid #19191c;border-radius:8px;background:#19191c;color:#fff;font-size:11px;font-weight:800;text-decoration:none;white-space:nowrap}
+.responder-map-selection .map-selection-close{display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;border:1px solid #dedee2;border-radius:8px;background:white;color:#303036;font-size:22px;line-height:1}
+@media(max-width:600px){.responder-map-selection{align-items:flex-start;flex-wrap:wrap}.responder-map-selection>div{flex-basis:calc(100% - 52px)}.responder-map-selection>a,.responder-map-selection .map-selection-primary{flex:1}.responder-map-selection .map-selection-close{order:-1;margin-left:auto}}

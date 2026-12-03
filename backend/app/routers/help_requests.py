@@ -1,6 +1,11 @@
 import json
 import os
+import threading
+import time
 import uuid
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request as UrlRequest, urlopen
 
 from pathlib import Path
 from typing import Optional
@@ -12,6 +17,7 @@ from fastapi import (
     UploadFile,
     File,
     Form,
+    Query,
     Request,
 )
 from sqlalchemy import or_
@@ -20,6 +26,7 @@ from sqlalchemy.orm import Session
 from pydantic import ValidationError
 
 from app.core.database import get_db
+from app.core.rate_limit import limiter
 from app.models.help_request import HelpRequest
 from app.models.help_request_message import HelpRequestMessage
 from app.models.user import User
@@ -50,6 +57,7 @@ MAPPING_FILE = (
     BASE_DIR.parent.parent
     / "frontend"
     / "src"
+    / "dashboard-ui"
     / "lac_locations.json"
 )
 
@@ -71,6 +79,84 @@ UPLOAD_DIR = BASE_DIR / "uploads" / "help_requests"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+# Public Nominatim is suitable only for occasional, user-initiated searches.
+# Cache queries and serialize upstream calls to stay within its one-request/sec policy.
+_GEOCODE_CACHE: dict[str, list[dict]] = {}
+_GEOCODE_LOCK = threading.Lock()
+_GEOCODE_NEXT_REQUEST_AT = 0.0
+
+
+@router.get("/geocode")
+@limiter.limit("10/minute")
+def search_incident_places(
+    request: Request,
+    q: str = Query(..., min_length=3, max_length=160),
+    district: str | None = Query(default=None, min_length=2, max_length=100),
+    current_user: User = Depends(get_current_user),
+):
+    del current_user  # Authentication prevents anonymous use of the shared geocoder.
+    actual_district = None
+    if district and district.strip():
+        mapping = get_lac_mapping()
+        actual_district = next((name for name in mapping if name.casefold() == district.strip().casefold()), None)
+        if actual_district is None:
+            raise HTTPException(status_code=422, detail="Select a valid Kerala district before searching.")
+
+    search_text = f"{q.strip()}, {actual_district + ', ' if actual_district else ''}Kerala, India"
+    cache_key = search_text.casefold()
+    global _GEOCODE_NEXT_REQUEST_AT
+    with _GEOCODE_LOCK:
+        cached = _GEOCODE_CACHE.get(cache_key)
+        if cached is not None:
+            return {"results": cached, "attribution": "© OpenStreetMap contributors"}
+
+        wait_seconds = _GEOCODE_NEXT_REQUEST_AT - time.monotonic()
+        if wait_seconds > 0:
+            time.sleep(wait_seconds)
+        params = urlencode({
+            "q": search_text,
+            "format": "jsonv2",
+            "addressdetails": 1,
+            "limit": 5,
+            "countrycodes": "in",
+            "viewbox": "74,13,78,8",
+            "bounded": 1,
+        })
+        upstream = UrlRequest(
+            f"https://nominatim.openstreetmap.org/search?{params}",
+            headers={"User-Agent": "Kaavalal/1.0 (citizen incident location search)", "Accept-Language": "en"},
+        )
+        try:
+            with urlopen(upstream, timeout=7) as response:
+                rows = json.loads(response.read().decode("utf-8"))
+        except (HTTPError, URLError, TimeoutError, ValueError):
+            _GEOCODE_NEXT_REQUEST_AT = time.monotonic() + 1.1
+            raise HTTPException(status_code=503, detail="Place search is temporarily unavailable. Pin the location on the map instead.") from None
+        _GEOCODE_NEXT_REQUEST_AT = time.monotonic() + 1.1
+
+        results = []
+        for row in rows if isinstance(rows, list) else []:
+            try:
+                latitude, longitude = float(row["lat"]), float(row["lon"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not (8 <= latitude <= 13 and 74 <= longitude <= 78):
+                continue
+            display_name = str(row.get("display_name") or "").strip()
+            if not display_name:
+                continue
+            results.append({
+                "name": str(row.get("name") or display_name.split(",", 1)[0]).strip(),
+                "display_name": display_name[:500],
+                "latitude": latitude,
+                "longitude": longitude,
+                "place_type": str(row.get("type") or "place")[:60],
+            })
+        _GEOCODE_CACHE[cache_key] = results
+        if len(_GEOCODE_CACHE) > 500:
+            _GEOCODE_CACHE.pop(next(iter(_GEOCODE_CACHE)))
+        return {"results": results, "attribution": "© OpenStreetMap contributors"}
 
 ALLOWED_IMAGE_TYPES = {
     "image/jpeg": ".jpg",
@@ -320,6 +406,7 @@ async def create_help_request(
     lac: str = Form(...),
     location_description: str = Form(...),
     emergency_type: str = Form(...),
+    request_type: str = Form("incident"),
     people_affected: int = Form(...),
     special_assistance: Optional[str] = Form(None),
     urgency: str = Form(...),
@@ -333,6 +420,7 @@ async def create_help_request(
 ):
     try:
         data = HelpRequestCreate(
+            request_type=request_type,
             district=district,
             lac=lac,
             location_description=location_description,
@@ -380,6 +468,7 @@ async def create_help_request(
         latitude=data.latitude,
         longitude=data.longitude,
         emergency_type=data.emergency_type,
+        request_type=data.request_type,
         people_affected=data.people_affected,
         special_assistance=data.special_assistance,
         urgency=data.urgency,

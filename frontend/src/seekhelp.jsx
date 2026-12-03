@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { CircleMarker, MapContainer, TileLayer, Tooltip, useMapEvents } from "react-leaflet";
+import { MapContainer, Marker, TileLayer, Tooltip, useMapEvents } from "react-leaflet";
+import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "./seekhelp.css";
 import { getToken as getAuthToken } from "./services/auth";
 import { t, localeName } from "./services/i18n";
 import { queueOfflineRequest } from "./services/offlineQueue";
 import HelpRequestConversation from "./components/HelpRequestConversation";
+import lacData from "./dashboard-ui/lac_locations.json";
 
 const API_URL = `${import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"}/api/help-requests`;
 
@@ -24,6 +26,7 @@ const EMERGENCY_TYPES = [
 ];
 
 const URGENCY_LEVELS = ["Critical", "High", "Medium", "Low"];
+const incidentPinIcon = L.divIcon({ className: "incident-report-pin", html: '<span aria-hidden="true"></span>', iconSize: [24, 32], iconAnchor: [12, 30] });
 
 function SosPinMap({ latitude, longitude, onPick }) {
   const map = useMapEvents({ click: event => onPick(event.latlng.lat, event.latlng.lng) });
@@ -33,7 +36,7 @@ function SosPinMap({ latitude, longitude, onPick }) {
     if (hasPin) map.setView([Number(latitude), Number(longitude)], Math.max(map.getZoom(), 12), { animate: true });
   }, [hasPin, latitude, longitude, map]);
 
-  return hasPin ? <CircleMarker center={[Number(latitude), Number(longitude)]} radius={7} pathOptions={{ color: "#fff", weight: 2, fillColor: "#d34438", fillOpacity: 1 }}><Tooltip permanent direction="top" offset={[0, -6]}>SOS location</Tooltip></CircleMarker> : null;
+  return hasPin ? <Marker position={[Number(latitude), Number(longitude)]} icon={incidentPinIcon} draggable eventHandlers={{ dragend: event => { const point = event.target.getLatLng(); onPick(point.lat, point.lng); } }}><Tooltip permanent direction="top" offset={[0, -26]}>Drag pin to adjust</Tooltip></Marker> : null;
 }
 
 const INITIAL_FORM = {
@@ -65,7 +68,21 @@ function authConfig() {
 
 function initialForm(mode, lac) {
   const form = { ...INITIAL_FORM, district: lac?.district || "", lac: lac?.name || "" };
-  return mode === "sos" ? { ...form, emergency_type: "Other", urgency: "Critical", situation_description: "SOS emergency: " } : form;
+  return mode === "sos" ? { ...form, emergency_type: "Other", urgency: "Critical", situation_description: "SOS request. Citizen reports an emergency." } : form;
+}
+
+function nearestLac(latitude, longitude) {
+  const rows = lacData.constituencies || [];
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 8 || lat > 13 || lng < 74 || lng > 78) return null;
+  return rows.reduce((nearest, row) => {
+    const rowLat = Number(row.latitude);
+    const rowLng = Number(row.longitude);
+    if (!Number.isFinite(rowLat) || !Number.isFinite(rowLng)) return nearest;
+    const distance = (rowLat - lat) ** 2 + (rowLng - lng) ** 2;
+    return !nearest || distance < nearest.distance ? { ...row, name: row.lac_name || row.name || "Nearby constituency", distance } : nearest;
+  }, null);
 }
 
 export default function SeekHelp({ mode = "help", language = "en", defaultLac = null }) {
@@ -81,10 +98,14 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
   const [histories, setHistories] = useState({});
   const [openConversations, setOpenConversations] = useState({});
   const [requestUpdates, setRequestUpdates] = useState([]);
+  const [placeResults, setPlaceResults] = useState([]);
+  const [searchingPlaces, setSearchingPlaces] = useState(false);
+  const [locationMethod, setLocationMethod] = useState("");
+  const [sosStep, setSosStep] = useState(1);
   const requestSnapshots = useRef(null);
   const requestLoadInProgress = useRef(false);
   const locationPickedByUser = useRef(false);
-  const [showLocationMap, setShowLocationMap] = useState(mode === "sos");
+  const [showLocationMap, setShowLocationMap] = useState(false);
 
   async function toggleHistory(requestId) {
     if (histories[requestId]) { setHistories(v => ({ ...v, [requestId]: null })); return; }
@@ -99,8 +120,10 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
     setError("");
     setSuccess("");
     locationPickedByUser.current = false;
-    setShowLocationMap(mode === "sos");
-    if (mode === "sos") detectLocation();
+    setShowLocationMap(false);
+    setSosStep(1);
+    setPlaceResults([]);
+    setLocationMethod("");
   }, [mode, defaultLac?.id]);
 
   useEffect(() => {
@@ -193,10 +216,9 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
         responder_notes: request.responder_notes,
       }]));
       setRequests(nextRequests);
-    } catch (err) {
-      if (err.response?.status === 401) {
-        setError("Please sign in to view your help requests.");
-      }
+    } catch {
+      // The request history is optional on this page. Do not show a global
+      // error when an anonymous visitor opens the SOS form.
     } finally {
       requestLoadInProgress.current = false;
     }
@@ -225,7 +247,7 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
     }
     const effectiveLocationDescription = form.location_description.trim() || (mode === "sos" && offlineLatitude ? `SOS location ${offlineLatitude}, ${offlineLongitude}` : "");
     if (!effectiveLocationDescription) { setError("Add a nearby landmark or pin the SOS location on the map."); return; }
-    const payload = { district: form.district, lac: form.lac, location_description: effectiveLocationDescription,
+    const payload = { request_type: mode === "sos" ? "sos" : "incident", district: form.district, lac: form.lac, location_description: effectiveLocationDescription,
       emergency_type: form.emergency_type, people_affected: form.people_affected,
       special_assistance: form.special_assistance.join(", "), urgency: form.urgency,
       situation_description: form.situation_description, client_request_id: requestId };
@@ -236,20 +258,26 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
       await queueOfflineRequest({ id: requestId, type: "incident", payload, queued_at: new Date().toISOString() });
       setSuccess(language === "ml" ? "അഭ്യർത്ഥന ഈ ഉപകരണത്തിൽ സൂക്ഷിച്ചു. കണക്ഷൻ ലഭിക്കുമ്പോൾ അയയ്ക്കും." : "Request saved on this device. It will sync when the connection returns.");
       setForm(initialForm(mode, defaultLac)); setLacs(defaultLac?.district ? lacs : []); setImage(null);
+      setPlaceResults([]); setLocationMethod(""); setShowLocationMap(false); setSosStep(1);
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   }
 
   function handleChange(event) {
     const { name, value } = event.target;
-    if (mode === "sos" && ["latitude", "longitude"].includes(name)) locationPickedByUser.current = true;
+    if (["latitude", "longitude"].includes(name)) locationPickedByUser.current = true;
 
     if (name === "district") {
       setForm((previous) => ({
         ...previous,
         district: value,
         lac: "",
+        location_description: previous.latitude && previous.longitude ? "" : previous.location_description,
+        latitude: "",
+        longitude: "",
       }));
+      setPlaceResults([]);
+      setLocationMethod("");
 
       setError("");
       setSuccess("");
@@ -258,10 +286,10 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
       return;
     }
 
-    setForm((previous) => ({
-      ...previous,
-      [name]: value,
+    setForm((previous) => ({ ...previous, [name]: value,
+      ...(name === "location_description" ? { latitude: "", longitude: "" } : {}),
     }));
+    if (name === "location_description") { setPlaceResults([]); setLocationMethod(""); }
   }
 
   function handleAssistanceChange(event) {
@@ -291,14 +319,17 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
     navigator.geolocation.getCurrentPosition(
       (position) => {
         if (locationPickedByUser.current) return;
-        setForm((previous) => ({
-          ...previous,
-          latitude: position.coords.latitude.toFixed(6),
-          longitude: position.coords.longitude.toFixed(6),
-          location_description: mode === "sos" && !previous.location_description.trim() ? "Current device location" : previous.location_description,
+        const latitude = position.coords.latitude;
+        const longitude = position.coords.longitude;
+        const area = mode === "sos" ? nearestLac(latitude, longitude) : null;
+        if (area) loadLacs(area.district);
+        setForm((previous) => ({ ...previous, latitude: latitude.toFixed(6), longitude: longitude.toFixed(6),
+          ...(area ? { district: area.district, lac: area.name } : {}),
+          location_description: !previous.location_description.trim() ? `Current device location near ${area?.name || previous.lac || previous.district || "your area"}` : previous.location_description,
         }));
-
-        setSuccess("Location detected successfully.");
+        setLocationMethod("GPS location");
+        setPlaceResults([]);
+        if (mode !== "sos") setSuccess("Location detected successfully.");
       },
       () => {
         if (locationPickedByUser.current) return;
@@ -330,9 +361,53 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
 
   function setPinnedLocation(latitude, longitude) {
     locationPickedByUser.current = true;
-    setForm(previous => ({ ...previous, latitude: latitude.toFixed(6), longitude: longitude.toFixed(6), location_description: mode === "sos" && !previous.location_description.trim() ? "Pinned SOS map location" : previous.location_description }));
+    const area = mode === "sos" ? nearestLac(latitude, longitude) : null;
+    if (area) loadLacs(area.district);
+    setForm(previous => ({ ...previous, latitude: latitude.toFixed(6), longitude: longitude.toFixed(6), ...(area ? { district: area.district, lac: area.name } : {}), location_description: !previous.location_description.trim() ? `${mode === "sos" ? "Pinned SOS location" : "Map pin"} near ${area?.name || previous.lac || previous.district || "your area"}` : previous.location_description }));
+    setLocationMethod("Map pin selected");
     setError("");
-    setSuccess("SOS location pinned on the map.");
+    if (mode !== "sos") setSuccess("Incident location pinned on the map.");
+  }
+
+  async function searchIncidentPlaces() {
+    const query = form.location_description.trim();
+    if (query.length < 3) { setError("Enter at least 3 characters to search for a place."); return; }
+    if (mode !== "sos" && !form.district) { setError("Select the incident district before searching for a place."); return; }
+    setSearchingPlaces(true); setPlaceResults([]); setError(""); setSuccess("");
+    try {
+      const response = await axios.get(`${API_URL}/geocode`, { ...authConfig(), params: { q: query, ...(form.district ? { district: form.district } : {}) } });
+      setPlaceResults(response.data?.results || []);
+      if (!(response.data?.results || []).length) setError("No matching places found in Kerala. Try a nearby landmark or pin the location on the map.");
+    } catch (err) {
+      setError(err.response?.data?.detail || "Place search is temporarily unavailable. You can still pin the location on the map.");
+    } finally { setSearchingPlaces(false); }
+  }
+
+  function selectIncidentPlace(place) {
+    locationPickedByUser.current = true;
+    const area = mode === "sos" ? nearestLac(place.latitude, place.longitude) : null;
+    if (area) loadLacs(area.district);
+    setForm(previous => ({ ...previous, ...(area ? { district: area.district, lac: area.name } : {}), location_description: place.display_name || place.name, latitude: Number(place.latitude).toFixed(6), longitude: Number(place.longitude).toFixed(6) }));
+    setPlaceResults([]);
+    setLocationMethod("Place search result");
+    setShowLocationMap(false);
+    setError("");
+    if (mode !== "sos") setSuccess("Place selected. Please check the map pin before submitting.");
+  }
+
+  function continueSos() {
+    setError(""); setSuccess("");
+    if (sosStep === 1) {
+      if (!form.latitude || !form.longitude) { setError("Add a location using GPS, place search, or the map pin."); return; }
+      if (!form.district || !form.lac) { setError("Select a Kerala district and constituency for the response team."); return; }
+      if (!form.location_description.trim()) { setError("Add a place name or nearby landmark."); return; }
+      setSosStep(2); return;
+    }
+    if (sosStep === 2) {
+      if (!form.emergency_type || !form.urgency || !Number(form.people_affected)) { setError("Choose the emergency type and confirm how many people need help."); return; }
+      if (!form.situation_description.trim()) { setError("Add a short description, or leave the suggested SOS message in place."); return; }
+      setSosStep(3);
+    }
   }
 
   async function handleSubmit(event) {
@@ -401,6 +476,7 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
     try {
       const payload = new FormData();
 
+      payload.append("request_type", mode === "sos" ? "sos" : "incident");
       payload.append("district", form.district);
       payload.append("lac", form.lac);
       const effectiveLocationDescription = form.location_description.trim() || (mode === "sos" && latitude ? `SOS location ${latitude}, ${longitude}` : "");
@@ -439,6 +515,10 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
       setForm(initialForm(mode, defaultLac));
       setLacs([]);
       setImage(null);
+      setPlaceResults([]);
+      setLocationMethod("");
+      setShowLocationMap(false);
+      setSosStep(1);
 
       const fileInput = document.getElementById("help-image");
 
@@ -452,7 +532,7 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
         try {
           await queueOfflineRequest({ id: clientRequestId, type: "incident", payload: offlinePayload, queued_at: new Date().toISOString() });
           setSuccess("Your request was saved on this device and will sync when the connection returns.");
-          setForm(initialForm(mode, defaultLac)); setLacs(defaultLac?.district ? lacs : []); setImage(null);
+          setForm(initialForm(mode, defaultLac)); setLacs(defaultLac?.district ? lacs : []); setImage(null); setSosStep(1); setShowLocationMap(false);
           return;
         } catch (queueError) {
           setError(queueError.message || "Could not save this request offline. Keep this page open and try again when connected.");
@@ -477,11 +557,21 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
       .replace(/\s+/g, "-");
   }
 
+  const districtMapLacs = (lacData.constituencies || []).filter(lac => lac.district?.toLowerCase() === form.district?.toLowerCase());
+  const mapCenter = form.latitude && form.longitude
+    ? [Number(form.latitude), Number(form.longitude)]
+    : defaultLac?.district?.toLowerCase() === form.district?.toLowerCase() && defaultLac?.latitude != null
+      ? [Number(defaultLac.latitude), Number(defaultLac.longitude)]
+      : districtMapLacs.length
+        ? [districtMapLacs.reduce((sum, lac) => sum + Number(lac.latitude), 0) / districtMapLacs.length, districtMapLacs.reduce((sum, lac) => sum + Number(lac.longitude), 0) / districtMapLacs.length]
+        : [10.5, 76.2];
+  const mapZoom = form.latitude && form.longitude ? 12 : form.district ? 9 : 7;
+
   return (
-    <div className="seek-help-page">
+    <div className={`seek-help-page ${mode === "help" ? "is-report" : "is-sos"}`}>
       <header className="seek-help-header">
         <div>
-          <p className="seek-help-eyebrow">KAAVALAL EMERGENCY SERVICES</p>
+          <p className="seek-help-eyebrow">{mode === "sos" ? "KAAVALAL EMERGENCY SERVICES" : "KAAVALAL · CITIZEN REPORTS"}</p>
           <h1>{t(mode === "sos" ? "Emergency / SOS Response" : "Report an Incident", language)}</h1>
           <p>
             {mode === "sos" ? (language === "ml" ? "നിങ്ങളുടെ പ്രദേശത്തെ രക്ഷാസംഘത്തിന് അടിയന്തര സഹായ അഭ്യർത്ഥന അയയ്ക്കുക." : "Send an urgent request to the rescue team covering your location.") : (language === "ml" ? "സംഭവവും ആവശ്യമായ സഹായവും പ്രാദേശിക രക്ഷാസംഘത്തെ അറിയിക്കുക." : "Describe the incident so the response team can understand what assistance is needed.")}
@@ -489,34 +579,79 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
         </div>
 
         <div className="seek-help-icon" aria-hidden="true">
-          SOS
+          {mode === "sos" ? "SOS" : "!"}
         </div>
       </header>
 
-      <div className="seek-help-notice">
+      {mode !== "sos" && <div className="seek-help-notice">
         <strong>{t("Emergency notice",language)}</strong>
         <p>
           If you are in immediate danger, contact local emergency
           services directly. Submitting this form does not guarantee
           immediate assistance.
         </p>
-      </div>
+      </div>}
 
-      {error && (
+      {error ? (
         <div className="seek-help-message error" role="alert">
           {error}
         </div>
-      )}
-
-      {success && (
+      ) : success ? (
         <div className="seek-help-message success" role="status">
           {success}
         </div>
-      )}
+      ) : null}
 
-      <form className="seek-help-form" onSubmit={handleSubmit}>
-        <section className="seek-help-section">
-          <h2>{t("01. Emergency Location",language)}</h2>
+      <form className={`seek-help-form ${mode === "sos" ? "guided-sos-form" : ""}`} onSubmit={handleSubmit}>
+        {mode === "sos" ? <section className="sos-guided-flow">
+          <div className="sos-call-strip"><div><strong>Need emergency services immediately?</strong><small>Call directly. This is separate from sending an SOS in the app.</small></div><a href="tel:112">Call 112</a></div>
+          <ol className="sos-step-progress" aria-label="SOS request steps">
+            {["Location", "Situation", "Review & send"].map((label, index) => <li key={label} className={sosStep === index + 1 ? "active" : sosStep > index + 1 ? "complete" : ""} aria-current={sosStep === index + 1 ? "step" : undefined}><span>{sosStep > index + 1 ? "✓" : index + 1}</span>{label}</li>)}
+          </ol>
+
+          {sosStep === 1 && <section className="sos-guided-panel">
+            <span className="sos-guided-kicker">STEP 1 OF 3</span><h2>Where is help needed?</h2><p>Use GPS if you are there. Otherwise, search for the place or choose it on the map.</p>
+            <div className="sos-location-actions">
+              <button type="button" className="sos-gps-action" onClick={() => { locationPickedByUser.current = false; detectLocation(); }}>◎ <span><b>Use my current location</b><small>{locationMethod === "GPS location" ? "GPS location added" : "Allow location access on your device"}</small></span></button>
+              <button type="button" className="sos-map-action" onClick={() => setShowLocationMap(value => !value)}>{showLocationMap ? "Hide map" : "Pin manually on map"}</button>
+            </div>
+            <label className="sos-field-label">Search for a place or add a landmark
+              <div className="incident-place-search"><input name="location_description" value={form.location_description} onChange={handleChange} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); searchIncidentPlaces(); } }} placeholder="Street, village, building, or landmark" maxLength={500}/><button type="button" className="secondary-button" onClick={searchIncidentPlaces} disabled={searchingPlaces}>{searchingPlaces ? "Searching…" : "Search"}</button></div>
+            </label>
+            <small className="sos-search-note">Search results use OpenStreetMap. Don’t enter personal or sensitive details.</small>
+            {placeResults.length > 0 && <div className="incident-place-results" role="listbox" aria-label="Matching places">{placeResults.map((place, index) => <button type="button" role="option" aria-selected="false" key={`${place.latitude}-${place.longitude}-${index}`} onClick={() => selectIncidentPlace(place)}><strong>{place.name || place.display_name}</strong><span>{place.name ? place.display_name : "Kerala, India"}</span></button>)}<small>Map data © OpenStreetMap contributors</small></div>}
+            <div className="sos-area-fields">
+              <label className="sos-field-label">District<select name="district" value={form.district} onChange={handleChange}><option value="">Choose district</option>{districts.map(district => <option key={district} value={district}>{district}</option>)}</select></label>
+              <label className="sos-field-label">Constituency<select name="lac" value={form.lac} onChange={handleChange} disabled={!form.district || fetchingLacs}><option value="">{!form.district ? "Select district first" : fetchingLacs ? "Loading…" : "Choose constituency"}</option>{lacs.map(lac => <option key={lac} value={lac}>{lac}</option>)}</select></label>
+            </div>
+            {form.latitude && form.longitude && <div className="sos-location-confirmed" role="status"><span>✓</span><div><b>{locationMethod || "Location selected"}</b><small>{form.location_description || "Map point added"} · {form.lac}, {form.district}</small></div><button type="button" onClick={() => setShowLocationMap(true)}>Review pin</button></div>}
+            {showLocationMap && <div className="sos-location-map"><p>Tap or click near the incident. Drag the pin to adjust its position.</p><MapContainer key={form.district || defaultLac?.district || "kerala"} center={mapCenter} zoom={mapZoom} scrollWheelZoom className="sos-pin-map"><TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; Esri' url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}" maxZoom={16}/><SosPinMap latitude={form.latitude} longitude={form.longitude} onPick={setPinnedLocation}/></MapContainer></div>}
+          </section>}
+
+          {sosStep === 2 && <section className="sos-guided-panel">
+            <span className="sos-guided-kicker">STEP 2 OF 3</span><h2>What is happening?</h2><p>Choose the closest match. You can add a short note if it helps.</p>
+            <fieldset className="sos-choice-field"><legend>Emergency type</legend><div className="sos-type-choices">{["Flood", "Trapped Person", "Medical Emergency", "Landslide", "Fire", "Other"].map(type => <button type="button" key={type} className={form.emergency_type === type ? "selected" : ""} aria-pressed={form.emergency_type === type} onClick={() => setForm(previous => ({ ...previous, emergency_type: type, situation_description: previous.situation_description === "SOS request. Citizen reports an emergency." ? `SOS request for ${type}.` : previous.situation_description }))}>{type}</button>)}</div></fieldset>
+            <div className="sos-area-fields"><label className="sos-field-label">People needing help<input type="number" name="people_affected" min="1" max="10000" value={form.people_affected} onChange={handleChange}/></label><label className="sos-field-label">Urgency<select name="urgency" value={form.urgency} onChange={handleChange}>{URGENCY_LEVELS.map(level => <option key={level} value={level}>{level}</option>)}</select></label></div>
+            <fieldset className="sos-choice-field"><legend>Any special assistance? <small>Optional</small></legend><div className="sos-type-choices assistance">{["Children", "Elderly people", "People with disabilities", "Medical assistance", "Pregnant people"].map(item => <label key={item} className={form.special_assistance.includes(item) ? "selected" : ""}><input type="checkbox" value={item} checked={form.special_assistance.includes(item)} onChange={handleAssistanceChange}/>{item}</label>)}</div></fieldset>
+            <label className="sos-field-label">Short note <small>Optional</small><textarea name="situation_description" value={form.situation_description} onChange={handleChange} maxLength={1000} rows={3} placeholder="Anything the response team should know?"/></label>
+            <label className="sos-attachment"><span><b>Add a photo</b><small>Optional · JPEG, PNG, or WebP up to 5 MB</small></span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={event => { const selected = event.target.files?.[0] || null; if (selected && selected.size > 5 * 1024 * 1024) { setImage(null); event.target.value = ""; setError("Image size must not exceed 5 MB."); return; } setError(""); setImage(selected); }}/>{image && <small>{image.name}</small>}</label>
+          </section>}
+
+          {sosStep === 3 && <section className="sos-guided-panel">
+            <span className="sos-guided-kicker">STEP 3 OF 3</span><h2>Review before sending</h2><p>Check the location and details. Your request will go to the response team for this area.</p>
+            <div className="sos-review-list"><div><span>Location</span><strong>{form.location_description}</strong><small>{form.lac}, {form.district} · {Number(form.latitude).toFixed(5)}, {Number(form.longitude).toFixed(5)}</small><button type="button" onClick={() => setSosStep(1)}>Edit location</button></div><div><span>Emergency</span><strong>{form.emergency_type} · {form.urgency}</strong><small>{form.people_affected} {Number(form.people_affected) === 1 ? "person" : "people"} affected</small><button type="button" onClick={() => setSosStep(2)}>Edit details</button></div>{form.special_assistance.length > 0 && <div><span>Additional support</span><strong>{form.special_assistance.join(", ")}</strong></div>}{form.situation_description.trim() && <div><span>Note</span><strong>{form.situation_description}</strong></div>}{image && <div><span>Attachment</span><strong>{image.name}</strong></div>}</div>
+            <div className="sos-review-privacy"><span>i</span><p>Only authorized response staff can view this request. An official public alert requires separate administrator review.</p></div>
+          </section>}
+
+          <div className="sos-wizard-footer">
+            {sosStep > 1 ? <button type="button" className="sos-back-button" onClick={() => setSosStep(value => value - 1)}>← Back</button> : <button type="button" className="sos-offline-button" onClick={saveIncidentOffline} disabled={loading}>Save on this device</button>}
+            {sosStep < 3 ? <button type="button" className="sos-continue-button" onClick={continueSos}>{sosStep === 1 ? "Continue to situation" : "Review request"} <span>→</span></button> : <button type="submit" className="sos-continue-button" disabled={loading}>{loading ? "Sending SOS…" : "Send SOS request"}</button>}
+            {sosStep > 1 && <button type="button" className="sos-offline-button" onClick={saveIncidentOffline} disabled={loading}>Save on this device</button>}
+          </div>
+          <p className="sos-team-note">Sending an in-app SOS does not place a call to 112.</p>
+        </section> : <>
+        <section className="seek-help-section location-section">
+          <h2>{mode === "sos" ? t("01. Emergency Location",language) : (language === "ml" ? "സ്ഥലം" : "Location")}</h2>
           <p>{t("Tell us where assistance is needed.",language)}</p>
 
           <div className="seek-help-grid">
@@ -566,16 +701,22 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
             </label>
 
             <label className="full-width">
-              {t("Locality, address, or landmark",language)} <span>*</span>
-
-              <input
-                name="location_description"
-                value={form.location_description}
-                onChange={handleChange}
-                placeholder="House name, street, village, or nearby landmark"
-                maxLength={500}
-                required={mode !== "sos"}
-              />
+              {mode === "sos" ? "Nearby landmark or address" : "Search for a place or enter a nearby landmark"} <span>*</span>
+              <div className="incident-place-search">
+                <input name="location_description" value={form.location_description} onChange={handleChange}
+                  onKeyDown={event => { if (event.key === "Enter" && mode === "help") { event.preventDefault(); searchIncidentPlaces(); } }}
+                  placeholder="Example: Edappally toll, Kochi" maxLength={500} required={mode !== "sos"} />
+                {mode === "help" && <button type="button" className="secondary-button" onClick={searchIncidentPlaces} disabled={searchingPlaces || !form.district}>
+                  {searchingPlaces ? "Searching…" : "Search places"}
+                </button>}
+              </div>
+              {mode === "help" && <small className="incident-location-hint">Search results use OpenStreetMap. Avoid entering personal or sensitive details here.</small>}
+              {placeResults.length > 0 && <div className="incident-place-results" role="listbox" aria-label="Matching places">
+                {placeResults.map((place, index) => <button type="button" role="option" aria-selected="false" key={`${place.latitude}-${place.longitude}-${index}`} onClick={() => selectIncidentPlace(place)}>
+                  <strong>{place.name || place.display_name}</strong><span>{place.name ? place.display_name : `${form.district}, Kerala`}</span>
+                </button>)}
+                <small>Map data © OpenStreetMap contributors</small>
+              </div>}
             </label>
           </div>
 
@@ -590,20 +731,26 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
               className="secondary-button"
               onClick={() => { locationPickedByUser.current = false; detectLocation(); }}
             >
-              {mode === "sos" ? "Use device location" : "Detect GPS Location"}
+              {mode === "sos" ? "Use device location" : "Use my current location (GPS)"}
             </button>
-            {mode === "sos" && <button type="button" className="secondary-button" onClick={() => setShowLocationMap(value => !value)}>{showLocationMap ? "Hide map" : "Pin on map"}</button>}
+            <button type="button" className="secondary-button" onClick={() => setShowLocationMap(value => !value)}>{showLocationMap ? "Hide map" : mode === "sos" ? "Pin on map" : "Choose on map"}</button>
           </div>
 
-          {mode === "sos" && showLocationMap && <div className="sos-location-picker">
-            <p>Click the map to place the SOS location pin. Your coordinates are sent with the request.</p>
-            <MapContainer center={form.latitude && form.longitude ? [Number(form.latitude), Number(form.longitude)] : [10.5, 76.2]} zoom={form.latitude && form.longitude ? 12 : 7} scrollWheelZoom className="sos-pin-map">
+          {mode === "help" && form.latitude && form.longitude && <div className="incident-location-selected" role="status">
+            <span aria-hidden="true">✓</span><p><strong>{locationMethod || "Location selected"}</strong><small>Map pin added. Review it if needed before sending.</small></p>
+            <button type="button" onClick={() => setShowLocationMap(true)}>Review pin</button>
+          </div>}
+
+          {showLocationMap && <div className={`sos-location-picker ${mode === "help" ? "incident-location-map" : ""}`}>
+            <p>{mode === "sos" ? "Tap or click to place the SOS pin. Drag it to adjust." : "Tap or click near the incident, then drag the pin to refine its position."}</p>
+            <MapContainer key={form.district || defaultLac?.district || "kerala"} center={mapCenter} zoom={mapZoom} scrollWheelZoom className="sos-pin-map">
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; Esri' url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}" maxZoom={16} />
               <SosPinMap latitude={form.latitude} longitude={form.longitude} onPick={setPinnedLocation} />
             </MapContainer>
+            {mode === "help" && <div className="incident-location-privacy"><span aria-hidden="true">i</span><p>{locationMethod ? `${locationMethod} selected. ` : "Choose a location on the map. "}Your location is shared with authorized responders and reviewed by an administrator before it can appear in an official alert.</p></div>}
           </div>}
 
-          <div className="seek-help-grid">
+          {mode === "sos" && <div className="seek-help-grid">
             <label>
               {t("Latitude",language)}
               <input
@@ -631,16 +778,16 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
                 max="180"
               />
             </label>
-          </div>
+          </div>}
         </section>
 
-        <section className="seek-help-section">
-          <h2>02. {t("Emergency Details",language)}</h2>
+        <section className="seek-help-section incident-details-section">
+          <h2>{mode === "sos" ? `02. ${t("Emergency Details",language)}` : (language === "ml" ? "സംഭവ വിവരങ്ങൾ" : "Incident details")}</h2>
           <p>{t("Tell us what kind of help is required.",language)}</p>
 
           <div className="seek-help-grid">
             <label>
-              {t("Emergency type",language)} <span>*</span>
+              {mode === "sos" ? t("Emergency type",language) : (language === "ml" ? "സംഭവ തരം" : "Incident type")} <span>*</span>
 
               <select
                 name="emergency_type"
@@ -648,7 +795,7 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
                 onChange={handleChange}
                 required
               >
-                <option value="">Select emergency</option>
+                <option value="">{mode === "sos" ? "Select emergency" : "Select incident type"}</option>
 
                 {EMERGENCY_TYPES.map((type) => (
                   <option key={type} value={type}>
@@ -768,10 +915,11 @@ export default function SeekHelp({ mode = "help", language = "en", defaultLac = 
           <p className="offline-storage-note">{language === "ml" ? "ഇന്റർനെറ്റ് കുറവാണെങ്കിൽ അഭ്യർത്ഥന ഉപകരണത്തിൽ സൂക്ഷിക്കാം. പങ്കിടുന്ന ഉപകരണത്തിൽ വ്യക്തിഗത വിവരങ്ങൾ സൂക്ഷിക്കുമ്പോൾ ശ്രദ്ധിക്കുക." : "On a weak connection, save the request on this device and sync it later. Avoid storing personal details on a shared device."}</p>
 
           <button type="submit" disabled={loading}>
-            {loading ? (language === "ml" ? "അയയ്ക്കുന്നു..." : "Submitting...") : t("Submit Help Request",language)}
+            {loading ? (language === "ml" ? "അയയ്ക്കുന്നു..." : "Submitting...") : mode === "sos" ? t("Submit Help Request",language) : (language === "ml" ? "സംഭവ റിപ്പോർട്ട് അയയ്ക്കുക" : "Submit incident report")}
           </button>
           <button type="button" className="secondary-button" onClick={saveIncidentOffline} disabled={loading}>{language === "ml" ? "ഉപകരണത്തിൽ സൂക്ഷിക്കുക" : "Save on this device"}</button>
         </div>
+        </>}
       </form>
 
       <section className="my-help-requests">

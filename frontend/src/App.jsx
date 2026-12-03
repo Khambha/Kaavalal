@@ -12,7 +12,7 @@ import { clearToken, getToken } from "./services/auth";
 import lacData from "./dashboard-ui/lac_locations.json";
 import SeekHelp from "./seekhelp";
 import ShelterRequests from "./pages/ShelterRequests";
-import CitizenPortal, { CitizenAlerts, CitizenInformation } from "./pages/CitizenPortal";
+import CitizenPortal, { CitizenAlerts } from "./pages/CitizenPortal";
 import ChatWidget from "./components/chatbot/ChatWidget";
 import { t } from "./services/i18n";
 import { flushOfflineRequests, listOfflineRequests } from "./services/offlineQueue";
@@ -308,8 +308,40 @@ const DISTRICT_DEFAULTS = {
   },
 };
 
-function CitizenModuleBack({ language, onClick }) {
-  return <button className="citizen-module-back" type="button" onClick={onClick} aria-label={t("Citizen Portal", language)} title={t("Citizen Portal", language)}>←</button>;
+function DashboardAlertBroadcast({ language, onViewAlerts }) {
+  const [alert, setAlert] = useState(null);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const load = () => fetch(`${API_URL}/api/alerts/published`)
+      .then((response) => response.ok ? response.json() : [])
+      .then((rows) => { if (active) { setAlert(Array.isArray(rows) ? rows[0] || null : null); setLoaded(true); } })
+      .catch(() => { if (active) { setAlert(null); setLoaded(true); } });
+    load();
+    const refresh = window.setInterval(load, 60_000);
+    return () => { active = false; window.clearInterval(refresh); };
+  }, []);
+  const severity = String(alert?.severity || alert?.alert_type || "normal").toLowerCase();
+  const publishedAt = alert?.published_at
+    ? new Date(alert.published_at).toLocaleString(language === "ml" ? "ml-IN" : "en-IN", { dateStyle: "medium", timeStyle: "short" })
+    : null;
+
+  return <section className={`dashboard-alert-broadcast ${alert ? `has-alert severity-${severity}` : "is-clear"}`} aria-label="Official alert broadcast" aria-live="polite">
+    <span className="dashboard-broadcast-live"><i aria-hidden="true" />{language === "ml" ? "തത്സമയം" : "LIVE"}</span>
+    {alert ? <>
+      <span className={`dashboard-broadcast-severity severity-${severity}`}>{alert.alert_type || alert.severity || "Alert"}</span>
+      <div className="dashboard-broadcast-copy">
+        <b>{alert.district || "Kerala-wide"} · {alert.disaster_type || "General"}</b>
+        <strong>{alert.title}</strong>
+        <span>{alert.message}</span>
+      </div>
+      {publishedAt && <time dateTime={alert.published_at}>{publishedAt}</time>}
+    </> : <div className="dashboard-broadcast-copy">
+      <strong>{!loaded ? (language === "ml" ? "അറിയിപ്പുകൾ പരിശോധിക്കുന്നു…" : "Checking official alerts…") : language === "ml" ? "സജീവ ഔദ്യോഗിക മുന്നറിയിപ്പുകളില്ല" : "No active official alerts"}</strong>
+      <span>{!loaded ? (language === "ml" ? "ദയവായി കാത്തിരിക്കുക." : "Please wait a moment.") : language === "ml" ? "പുതിയ അറിയിപ്പുകൾ പ്രസിദ്ധീകരിക്കുമ്പോൾ ഇവിടെ കാണിക്കും." : "Newly published official alerts will appear here."}</span>
+    </div>}
+    <button type="button" onClick={onViewAlerts}>{language === "ml" ? "എല്ലാ മുന്നറിയിപ്പുകളും" : "All alerts"} <span aria-hidden="true">→</span></button>
+  </section>;
 }
 
 function App() {
@@ -323,6 +355,7 @@ function App() {
   const [selectedLac, setSelectedLac] = useState(null);
   const [selectedLayer, setSelectedLayer] = useState("Overall Risk");
   const [showConstituencies, setShowConstituencies] = useState(true);
+  const [showShelters, setShowShelters] = useState(true);
 
   const [dashboard, setDashboard] = useState(null);
   const [riskByDistrict, setRiskByDistrict] = useState({});
@@ -343,7 +376,7 @@ function App() {
 
   useEffect(() => {
     const nextView = routeLocation.state?.citizenView;
-    setActiveView(["citizen", "dashboard", "alerts", "information", "help", "sos", "shelter"].includes(nextView) ? nextView : "citizen");
+    setActiveView(["citizen", "dashboard", "alerts", "help", "sos", "shelter"].includes(nextView) ? nextView : "citizen");
   }, [routeLocation.key, routeLocation.state]);
 
   function navigateToView(view, replace = false) {
@@ -706,32 +739,68 @@ function App() {
 
   const apiClass = apiOnline === null ? "is-pending" : apiOnline ? "is-online" : "is-offline";
   const apiLabel = apiOnline === null ? "Connecting…" : apiOnline ? "API connected" : "API offline";
+  const moduleTitle = ({
+    citizen: t("Citizen Portal", language),
+    dashboard: t("Disaster map", language),
+    alerts: t("Disaster alerts", language),
+    help: t("Report an incident", language),
+    sos: "SOS",
+    shelter: t("Shelters", language),
+  })[activeView] || t("Citizen Services", language);
+  const citizenNavItems = [
+    { view: "citizen", icon: "⌂", label: t("Citizen Portal", language), short: language === "ml" ? "വീട്" : "Home" },
+    { view: "dashboard", icon: "⌖", label: t("Map", language), short: language === "ml" ? "മാപ്പ്" : "Map" },
+    { view: "shelter", icon: "⌂", label: t("Shelters", language), short: language === "ml" ? "ക്യാമ്പ്" : "Shelters" },
+    { view: "alerts", icon: "≋", label: t("Alerts", language), short: language === "ml" ? "അറിയിപ്പുകൾ" : "Alerts" },
+    { view: "help", icon: "!", label: t("Report incident", language), short: language === "ml" ? "റിപ്പോർട്ട്" : "Report" },
+    { view: "sos", icon: "SOS", label: "SOS", short: "SOS", urgent: true },
+  ];
 
   return (
-    <div className="app dashboard-ui">
-      <header className="navbar">
-        <div className="brand">
-          <h1 className="wordmark">Kaavalal</h1>
-          <span className="wordmark-ml" lang="ml">കാവലാൾ</span>
-          <span className="tagline">Kerala disaster management &amp; resource allocation</span>
-        </div>
-
-        <nav className="portal-nav" aria-label="Citizen navigation">
-          <button className={activeView === "citizen" ? "active" : ""} onClick={() => navigateToView("citizen")}>{t("Citizen Portal",language)}</button>
-          <button className={activeView === "dashboard" ? "active" : ""} onClick={() => navigateToView("dashboard")}>{t("Disaster Dashboard",language)}</button>
-          <button className="portal-sos" onClick={() => navigateToView("sos")}>SOS</button>
-          <button className="portal-language" onClick={() => { const next = language === "en" ? "ml" : "en"; setLanguage(next); localStorage.setItem("kaavalal_language",next); }} aria-label="Change language">{language === "en" ? "മലയാളം" : "English"}</button>
-          {isSignedIn && <button className="portal-signout" onClick={signOut}>Sign out</button>}
+    <div className="app dashboard-ui command-rail-app">
+      <aside className="service-rail" aria-label="Kaavalal services">
+        <button className="rail-home" type="button" onClick={() => navigateToView("citizen")} aria-label="Kaavalal home" title="Kaavalal home">
+          <span className="rail-mark" aria-hidden="true">K</span>
+          <span className="rail-home-label">Kaavalal</span>
+        </button>
+        <nav className="rail-nav" aria-label="Citizen navigation">
+          {citizenNavItems.map((item) => (
+            <button key={item.view} type="button"
+              className={`rail-item${activeView === item.view ? " is-active" : ""}${item.urgent ? " is-urgent" : ""}`}
+              aria-current={activeView === item.view ? "page" : undefined}
+              onClick={() => navigateToView(item.view)} title={item.label}>
+              <span className="rail-icon" aria-hidden="true">{item.icon}</span>
+              <span className="rail-label">{item.short}</span>
+            </button>
+          ))}
         </nav>
-        <div className={`system-status ${apiClass}`} role="status">
-          <span className="status-dot" aria-hidden="true" />
-          {apiLabel}
+        <div className="rail-bottom">
+          <button className="rail-utility" type="button" onClick={() => { const next = language === "en" ? "ml" : "en"; setLanguage(next); localStorage.setItem("kaavalal_language", next); }} aria-label="Change language" title="Change language">
+            <span aria-hidden="true">文</span><span className="rail-label">{language === "en" ? "മലയാളം" : "English"}</span>
+          </button>
+          {isSignedIn && <button className="rail-utility" type="button" onClick={signOut} aria-label="Sign out" title="Sign out"><span aria-hidden="true">↪</span><span className="rail-label">{language === "ml" ? "പുറത്തുകടക്കുക" : "Sign out"}</span></button>}
+        </div>
+      </aside>
+      <header className="navbar command-topbar">
+        <div className="command-context">
+          <span className="command-kicker">{language === "ml" ? "കേരള ദുരന്ത സേവനങ്ങൾ" : "KERALA · CITIZEN SERVICES"}</span>
+          <h1>{moduleTitle}</h1>
+        </div>
+        <div className="command-tools">
+          <div className={`system-status ${apiClass}`} role="status"><span className="status-dot" aria-hidden="true" />{apiLabel}</div>
+          <button className="command-language" onClick={() => { const next = language === "en" ? "ml" : "en"; setLanguage(next); localStorage.setItem("kaavalal_language", next); }} aria-label="Change language">{language === "en" ? "മലയാളം" : "English"}</button>
+          {isSignedIn && <button className="command-signout" onClick={signOut}>{language === "ml" ? "പുറത്തുകടക്കുക" : "Sign out"}</button>}
         </div>
       </header>
       <OfflineSync language={language} />
+      {activeView !== "citizen" && <nav className="module-breadcrumb" aria-label="Breadcrumb"><button type="button" onClick={() => navigateToView("citizen")}>{t("Citizen Portal", language)}</button><span aria-hidden="true">›</span><span>{({ dashboard: t("Disaster map", language), sos: "SOS", help: t("Report an incident", language), shelter: t("Shelters", language), alerts: t("Disaster alerts", language) })[activeView] || t("Citizen Services", language)}</span></nav>}
 
       {activeView === "dashboard" ? <div className="dashboard-module-view">
-        <CitizenModuleBack language={language} onClick={() => navigateToView("citizen", true)} />
+        <div className="dashboard-map-heading">
+          <div><span>KERALA · HAZARD MONITORING</span><h1>{language === "ml" ? "ദുരന്ത ഭൂപടം" : "Disaster Map"}</h1></div>
+          <p>{language === "ml" ? "തത്സമയ കാലാവസ്ഥയും ജില്ലാതല അപകടസാധ്യതാ വിവരങ്ങളും" : "Live weather and district preparedness overview"}</p>
+        </div>
+        <DashboardAlertBroadcast language={language} onViewAlerts={() => navigateToView("alerts")} />
         <main className="dashboard">
         {/* DISTRICT LIST */}
         <aside className="district-sidebar" aria-label="Districts">
@@ -752,6 +821,46 @@ function App() {
           </label>
 
           <p className="sidebar-caption" role={riskMapLoading ? "status" : undefined}>{riskMapLoading ? "Loading live weather scenarios…" : "Preparedness index: 60% live weather scenario + 40% historical susceptibility where available. Not a disaster chance or official warning."}</p>
+
+          <div className="map-layer-controls">
+            <span>Hazard layer</span>
+            <div className="segmented" role="group" aria-label="Map layer">
+              {hazardLayers.map((layer) => (
+                <button
+                  className={`segment${selectedLayer === layer.name ? " active" : ""}`}
+                  key={layer.name}
+                  type="button"
+                  aria-pressed={selectedLayer === layer.name}
+                  onClick={() => setSelectedLayer(layer.name)}
+                  title={layer.description}
+                >
+                  {layer.name}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="switch"
+              role="switch"
+              aria-checked={showConstituencies}
+              onClick={() => setShowConstituencies(!showConstituencies)}
+              title="Show or hide assembly constituency pins"
+            >
+              <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
+              Constituency pins
+            </button>
+            <button
+              type="button"
+              className="switch"
+              role="switch"
+              aria-checked={showShelters}
+              onClick={() => setShowShelters(!showShelters)}
+              title="Show or hide shelter and rescue-centre pins"
+            >
+              <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
+              Rescue-centre pins
+            </button>
+          </div>
 
           <div className="district-list">
             {filteredDistricts.map((district) => {
@@ -825,34 +934,6 @@ function App() {
               )}
             </nav>
 
-            <div className="segmented" role="group" aria-label="Map layer">
-              {hazardLayers.map((layer) => (
-                <button
-                  className={`segment${selectedLayer === layer.name ? " active" : ""}`}
-                  key={layer.name}
-                  type="button"
-                  aria-pressed={selectedLayer === layer.name}
-                  onClick={() => setSelectedLayer(layer.name)}
-                  title={layer.description}
-                >
-                  {layer.name}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              className="switch"
-              role="switch"
-              aria-checked={showConstituencies}
-              onClick={() => setShowConstituencies(!showConstituencies)}
-              title="Show or hide assembly constituency pins"
-            >
-              <span className="switch-track" aria-hidden="true">
-                <span className="switch-thumb" />
-              </span>
-              Constituency pins
-            </button>
           </div>
 
           <div className="map-container">
@@ -869,6 +950,7 @@ function App() {
               riskByDistrict={riskByDistrict}
               riskMapLoading={riskMapLoading}
               showConstituencies={showConstituencies}
+              showShelters={showShelters}
               lacs={lacs}
               shelters={shelters}
             />
@@ -1134,11 +1216,9 @@ function App() {
             </div>
           )}
         </aside>
-      </main></div> : <div className={`citizen-view ${activeView !== "citizen" ? "has-module-back" : ""}`}>
-        {activeView !== "citizen" && <CitizenModuleBack language={language} onClick={() => navigateToView("citizen", true)} />}
+      </main></div> : <div className={`citizen-view ${activeView === "citizen" ? "citizen-home-view" : ""}`}>
         {activeView === "citizen" && <CitizenPortal selectedLac={selectedLac} selectedDistrict={selectedDistrict} language={language} onNavigate={navigateToView} />}
         {activeView === "alerts" && <CitizenAlerts language={language} />}
-        {activeView === "information" && <CitizenInformation selectedDistrict={selectedDistrict} language={language} />}
         {(activeView === "help" || activeView === "sos") && <SeekHelp mode={activeView} language={language} defaultLac={selectedLac} />}
         {activeView === "shelter" && <ShelterRequests shelters={shelters} language={language} />}
       </div>}
@@ -1147,7 +1227,7 @@ function App() {
         <span>Some values are sample data and are not official measurements.</span>
         <span>Basemap: Esri World Light Gray</span>
       </footer>}
-      {!['citizen', 'information'].includes(activeView) && <ChatWidget district={selectedDistrict?.name || null} page={activeView} language={language} />}
+      <ChatWidget district={selectedDistrict?.name || null} page={activeView} language={language} />
     </div>
   );
 }

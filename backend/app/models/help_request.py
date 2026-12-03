@@ -32,6 +32,7 @@ class HelpRequest(Base):
     longitude = Column(Float, nullable=True)
 
     emergency_type = Column(String(100), nullable=False)
+    request_type = Column(String(20), nullable=False, default="incident", index=True)
 
     people_affected = Column(Integer, nullable=False, default=1)
 

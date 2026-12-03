@@ -307,8 +307,12 @@ def admin_list(db: Session = Depends(get_db), admin: AdminUser = Depends(get_cur
 
 
 @admin_router.post("/import-reference-camps")
-def import_reference_camps(db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
-    """Copy KSDMA camp references into the inactive admin review queue, once per source row."""
+def import_reference_camps(
+    demo_approved: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+):
+    """Import KSDMA camp references; demo mode treats valid source rows as approved."""
     if admin.must_change_password:
         raise HTTPException(status_code=403, detail="Change your temporary password before using the admin console.")
     from app.chatbot.ref_models import RefCamp
@@ -324,11 +328,24 @@ def import_reference_camps(db: Session = Depends(get_db), admin: AdminUser = Dep
 
     existing_keys = {value for (value,) in db.query(Shelter.source_key).filter(Shelter.source_key.isnot(None)).all()}
     added = 0
+    demo_approved_count = 0
     skipped = {"missing_coordinates": 0, "invalid_location": 0, "district_or_lac_unmatched": 0}
     for camp in camps:
         source_key = _reference_camp_source_key(camp)
         legacy_source_key = f"ksdma-camp:{camp.id}"
         if source_key in existing_keys or legacy_source_key in existing_keys:
+            if demo_approved:
+                existing = db.query(Shelter).filter(or_(
+                    Shelter.source_key == source_key,
+                    Shelter.source_key == legacy_source_key,
+                )).first()
+                if existing:
+                    source_capacity = max(0, int(camp.capacity or 0))
+                    existing.capacity = max(source_capacity, existing.occupied or 0)
+                    existing.is_active = int(existing.capacity > 0)
+                    existing.needs_review = False
+                    existing.source_name = "KSDMA"
+                    demo_approved_count += int(existing.capacity > 0)
             existing_keys.add(source_key)
             continue
         if camp.lat is None or camp.lng is None:
@@ -358,20 +375,23 @@ def import_reference_camps(db: Session = Depends(get_db), admin: AdminUser = Dep
             skipped["invalid_location"] += 1
             continue
         address = ", ".join(part for part in (camp.village, camp.lsg, district) if part)[:500]
+        source_capacity = max(0, int(camp.capacity or 0))
         db.add(Shelter(
             name=(camp.name or camp.village or camp.lsg or f"KSDMA relief camp {camp.id}")[:150],
             building_type="Relief camp", district=district, lac=lac, address=address or district,
-            latitude=latitude, longitude=longitude, capacity=0, occupied=0,
-            is_active=0, source_key=source_key, source_name="KSDMA", source_row=camp.id,
-            needs_review=True, lac_assignment_method="nearest_center",
+            latitude=latitude, longitude=longitude, capacity=source_capacity, occupied=0,
+            is_active=int(demo_approved and source_capacity > 0), source_key=source_key, source_name="KSDMA", source_row=camp.id,
+            needs_review=not demo_approved, lac_assignment_method="nearest_center",
             lac_distance_km=nearest[1], created_by_admin_id=admin.id,
         ))
         existing_keys.add(source_key)
         added += 1
+        demo_approved_count += int(demo_approved and source_capacity > 0)
     db.commit()
     return {"imported": added, "already_in_directory": len(camps) - added - sum(skipped.values()),
+            "demo_approved": demo_approved, "demo_approved_count": demo_approved_count,
             "skipped": skipped, "total_reference_camps": len(camps),
-            "message": "Imported locations are inactive and require admin review before they can appear as requestable shelters."}
+            "message": ("Demo approval applied to mapped camps. Source-listed capacities are demo values, not live availability; rows without capacity remain inactive." if demo_approved else "Imported locations are inactive and require admin review before they can appear as requestable shelters.")}
 
 
 @admin_router.post("/validate-location")
@@ -464,6 +484,7 @@ def public_shelters(db: Session = Depends(get_db)):
 def public_reference_camps(
     request: Request,
     district: str | None = Query(default=None, max_length=100),
+    lac: str | None = Query(default=None, max_length=150),
     search: str | None = Query(default=None, max_length=160),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=30, ge=1, le=100),
@@ -471,10 +492,14 @@ def public_reference_camps(
 ):
     """Expose the static KSDMA directory without treating its camps as live shelters."""
     from app.chatbot.ref_models import RefCamp
+    from app.routers.help_requests import get_lac_mapping
 
     query = db.query(RefCamp)
     if district and district.strip():
-        query = query.filter(func.lower(RefCamp.district) == _district_key(district))
+        district_key = _district_key(district)
+        equivalent_keys = {district_key}
+        equivalent_keys.update(alias for alias, canonical in DISTRICT_ALIASES.items() if canonical == district_key)
+        query = query.filter(func.lower(RefCamp.district).in_(equivalent_keys))
     if search and search.strip():
         pattern = f"%{search.strip()}%"
         query = query.filter(or_(
@@ -483,23 +508,48 @@ def public_reference_camps(
             RefCamp.village.ilike(pattern),
         ))
 
-    total = query.count()
-    camps = (query.order_by(RefCamp.district, RefCamp.name)
-             .offset((page - 1) * page_size).limit(page_size).all())
+    if lac and lac.strip():
+        # KSDMA's source sheet has no LAC field. Match a camp to its nearest
+        # constituency center, using the same assignment as the admin import.
+        candidates = query.order_by(RefCamp.district, RefCamp.name).all()
+        camps_with_lac = []
+        for camp in candidates:
+            if camp.lat is None or camp.lng is None:
+                continue
+            nearest = _nearest_lac(camp.district, float(camp.lat), float(camp.lng))
+            if nearest and nearest[0].casefold() == lac.strip().casefold():
+                camps_with_lac.append((camp, nearest[0]))
+        total = len(camps_with_lac)
+        selected = camps_with_lac[(page - 1) * page_size:page * page_size]
+        camps = [camp for camp, _ in selected]
+        camp_lacs = {camp.id: assigned_lac for camp, assigned_lac in selected}
+    else:
+        total = query.count()
+        camps = (query.order_by(RefCamp.district, RefCamp.name)
+                 .offset((page - 1) * page_size).limit(page_size).all())
+        camp_lacs = {}
     known_source_keys = {value for (value,) in db.query(Shelter.source_key).filter(Shelter.source_key.isnot(None)).all()}
+    mapping = get_lac_mapping()
+    canonical_districts = {_district_key(name): name for name in mapping}
     items = []
     for camp in camps:
         source_key = _reference_camp_source_key(camp)
         legacy_source_key = f"ksdma-camp:{camp.id}"
         if source_key not in known_source_keys and legacy_source_key in known_source_keys:
             source_key = legacy_source_key
+        assigned_lac = camp_lacs.get(camp.id)
+        canonical_district = canonical_districts.get(_district_key(camp.district), camp.district)
+        if assigned_lac is None and camp.lat is not None and camp.lng is not None:
+            nearest = _nearest_lac(canonical_district, float(camp.lat), float(camp.lng))
+            assigned_lac = nearest[0] if nearest else None
         location_query = ", ".join(part for part in (camp.name, camp.village, camp.lsg, camp.district, "Kerala", "India") if part)
         map_query = f"{camp.lat},{camp.lng}" if camp.lat is not None and camp.lng is not None else location_query
         items.append({
             "id": camp.id,
             "source_key": source_key,
             "name": camp.name,
-            "district": camp.district,
+            "district": canonical_district,
+            "lac": assigned_lac,
             "local_body": camp.lsg,
             "village": camp.village,
             "latitude": camp.lat,
@@ -517,6 +567,33 @@ def public_reference_camps(
         "page_size": page_size,
         "source": "KSDMA monsoon relief-camp inventory",
         "notice": "This static list does not confirm that a camp is open or has space today. Confirm with the district control room at 1077 before travelling.",
+    }
+
+
+@router.get("/reference-camps/filters")
+@limiter.limit("30/minute")
+def public_reference_camp_filters(request: Request, db: Session = Depends(get_db)):
+    """Return district and derived LAC filters for the complete reference dataset."""
+    from app.chatbot.ref_models import RefCamp
+    from app.routers.help_requests import get_lac_mapping
+
+    mapping = get_lac_mapping()
+    canonical_districts = { _district_key(name): name for name in mapping }
+    lacs_by_district = {}
+    camp_districts = set()
+    for district, latitude, longitude in db.query(RefCamp.district, RefCamp.lat, RefCamp.lng).all():
+        canonical_district = canonical_districts.get(_district_key(district))
+        if not canonical_district:
+            continue
+        camp_districts.add(canonical_district)
+        if latitude is None or longitude is None:
+            continue
+        nearest = _nearest_lac(canonical_district, float(latitude), float(longitude))
+        if nearest:
+            lacs_by_district.setdefault(canonical_district, set()).add(nearest[0])
+    return {
+        "districts": sorted(camp_districts),
+        "lacs_by_district": {district: sorted(lacs) for district, lacs in lacs_by_district.items()},
     }
 
 

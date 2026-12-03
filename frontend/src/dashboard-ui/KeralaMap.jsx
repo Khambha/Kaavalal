@@ -24,7 +24,7 @@ import {
   normalizeDistrictName,
 } from "./riskScale";
 
-const INK = "#0f2a33";
+const INK = "#19191c";
 const shelterMapIcon = L.divIcon({
   className: "shelter-map-div-icon",
   html: '<span class="shelter-map-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M3.5 10.5 12 4l8.5 6.5M6 9.5V20h12V9.5M10 20v-6h4v6" /></svg></span>',
@@ -127,6 +127,22 @@ function MapBoundsController({ geojson, selectedDistrict, selectedLac }) {
   return null;
 }
 
+function MapZoomControls({ geojson }) {
+  const map = useMap();
+  const stopMapClick = event => event.stopPropagation();
+  const resetView = () => {
+    const bounds = geojson?.features?.length ? L.geoJSON(geojson).getBounds() : null;
+    if (bounds?.isValid()) map.fitBounds(bounds, { padding: [20, 20], maxZoom: 8, animate: true, duration: 0.35 });
+    else map.setView([10.5, 76.2], 7, { animate: true, duration: 0.35 });
+  };
+  return <div className="map-access-controls" role="group" aria-label="Map zoom controls">
+    <button type="button" aria-label="Zoom in" title="Zoom in" onClick={event => { stopMapClick(event); map.zoomIn(); }}>+</button>
+    <button type="button" aria-label="Zoom out" title="Zoom out" onClick={event => { stopMapClick(event); map.zoomOut(); }}>−</button>
+    <button type="button" className="map-reset-control" onClick={event => { stopMapClick(event); resetView(); }} title="Show all of Kerala">Kerala</button>
+    <span>Scroll or use + / − · drag to move</span>
+  </div>;
+}
+
 export default function KeralaMap({
   selectedDistrict,
   onSelectDistrict,
@@ -142,6 +158,9 @@ export default function KeralaMap({
   showShelters = true,
   helpRequests = [],
   showHelpRequests = false,
+  touchFriendlyTargets = false,
+  onSelectShelter,
+  onSelectHelpRequest,
   onClaimHelpRequest,
 }) {
   const [keralaGeoJSON, setKeralaGeoJSON] = useState(null);
@@ -253,7 +272,7 @@ export default function KeralaMap({
 
     // The risk colour is always kept; selection is shown by outline and emphasis.
     return {
-      fillColor: band?.color || "#d9e1df",
+      fillColor: band?.color || "#ededf0",
       weight: isSelected ? 3 : 1.2,
       opacity: 1,
       color: isSelected ? INK : "#ffffff",
@@ -303,8 +322,10 @@ export default function KeralaMap({
         maxZoom={13}
         scrollWheelZoom={true}
         className="kerala-leaflet-container"
-        zoomControl={true}
+        keyboard={true}
+        zoomControl={false}
       >
+        <MapZoomControls geojson={keralaGeoJSON} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; Esri'
           url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
@@ -387,7 +408,7 @@ export default function KeralaMap({
 
               <CircleMarker
                 center={center}
-                radius={isLacSelected ? 7 : 4.5}
+                radius={isLacSelected ? (touchFriendlyTargets ? 14 : 7) : (touchFriendlyTargets ? 10 : 4.5)}
                 pane="citizenMapPoints"
                 interactive={true}
                 pathOptions={{
@@ -445,7 +466,7 @@ export default function KeralaMap({
         </Pane>
         <Pane name="shelterMarkers" style={{ zIndex: 630, pointerEvents: "auto" }}>
         {showShelters && shelters.filter(s => s.latitude != null && s.longitude != null && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude))).map(shelter => (
-          <Marker key={`shelter-${shelter.id}`} position={[Number(shelter.latitude), Number(shelter.longitude)]} pane="shelterMarkers" icon={shelterMapIcon} title={shelter.name}>
+          <Marker key={`shelter-${shelter.id}`} position={[Number(shelter.latitude), Number(shelter.longitude)]} pane="shelterMarkers" icon={shelterMapIcon} title={shelter.name} eventHandlers={{ click: () => onSelectShelter?.(shelter) }}>
             <Tooltip direction="top" offset={[0, -5]}>{shelter.name} · {shelter.needs_review ? "awaiting verification" : `${shelter.available} spaces`}</Tooltip>
             <Popup pane="citizenPopups"><div className="lac-marker-popup"><span className="popup-badge shelter-popup-badge">{shelter.needs_review ? "Location awaiting verification" : shelter.source_name === "KSDMA" ? "Verified KSDMA shelter" : "Emergency shelter"}</span><h4>{shelter.name}</h4><div className="popup-row"><span>Building</span><strong>{shelter.building_type}</strong></div><div className="popup-row"><span>Area</span><strong>{shelter.lac}, {shelter.district}</strong></div><div className="popup-row"><span>Address</span><strong>{shelter.address}</strong></div><div className="popup-row"><span>{shelter.needs_review ? "Availability" : "Capacity"}</span><strong>{shelter.needs_review ? "Not available for requests yet" : `${shelter.occupied}/${shelter.capacity}`}</strong></div></div></Popup>
           </Marker>
@@ -458,9 +479,10 @@ export default function KeralaMap({
           .map(item => <CircleMarker
             key={`help-request-${item.id}`}
             center={[Number(item.latitude), Number(item.longitude)]}
-            radius={5}
+            radius={touchFriendlyTargets ? 10 : 5}
             pane="helpRequestMarkers"
-            pathOptions={{ color: "#ffffff", weight: 1.5, fillColor: "#d34438", fillOpacity: 0.95 }}
+            pathOptions={{ color: "#ffffff", weight: touchFriendlyTargets ? 2 : 1.5, fillColor: "#d34438", fillOpacity: 0.95 }}
+            eventHandlers={{ click: () => onSelectHelpRequest?.(item) }}
           >
             <Tooltip direction="top" offset={[0, -5]}>Request #{item.id} · {item.urgency}</Tooltip>
             <Popup pane="citizenPopups" offset={[0, -5]}>

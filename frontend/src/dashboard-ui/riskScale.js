@@ -12,13 +12,13 @@ export function normalizeDistrictName(name) {
   return clean;
 }
 
-// Teal -> yellow -> orange -> deep red. Hue and lightness both change between
-// steps, and every place that uses a colour also shows the number or label.
+// Neutral -> yellow -> orange -> red. Every risk colour also shows its number
+// or label so the map remains readable without relying on colour alone.
 export const RISK_BANDS = [
-  { key: "low", label: "Low index", min: 0, range: "0–39", color: "#55a896", ink: "#1b5a4d", tint: "#e0f1ed" },
-  { key: "moderate", label: "Moderate index", min: 40, range: "40–59", color: "#e8c24a", ink: "#6b5206", tint: "#fbf1cc" },
-  { key: "high", label: "Elevated index", min: 60, range: "60–74", color: "#e7843b", ink: "#86390a", tint: "#fbe3cf" },
-  { key: "severe", label: "Very high index", min: 75, range: "75–100", color: "#b3282a", ink: "#7a1517", tint: "#f6d8d6" },
+  { key: "low", label: "Low index", min: 0, range: "0–39", color: "#a7a7ad", ink: "#414147", tint: "#eeeeef" },
+  { key: "moderate", label: "Moderate index", min: 40, range: "40–59", color: "#8c8c93", ink: "#34343a", tint: "#e8e8eb" },
+  { key: "high", label: "Elevated index", min: 60, range: "60–74", color: "#49494f", ink: "#242428", tint: "#d6d6da" },
+  { key: "severe", label: "Very high index", min: 75, range: "75–100", color: "#c51f35", ink: "#811424", tint: "#f7dce0" },
 ];
 
 // Where one band ends and the next begins (drawn as ticks on the meters).

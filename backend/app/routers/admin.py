@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field, model_validator
-from sqlalchemy import case, func, or_
+from sqlalchemy import String, case, cast, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -69,6 +69,7 @@ class AssignmentUpdate(BaseModel):
 
 class IncidentReview(BaseModel):
     decision: str = Field(pattern="^(accept|reject)$")
+    location_verified: bool = False
     message: str | None = Field(default=None, min_length=3, max_length=1000)
     alert_title: str | None = Field(default=None, min_length=4, max_length=180)
     alert_summary: str | None = Field(default=None, min_length=10, max_length=1000)
@@ -289,6 +290,7 @@ def request_public(request: HelpRequest):
         "latitude": request.latitude,
         "longitude": request.longitude,
         "emergency_type": request.emergency_type,
+        "request_type": getattr(request, "request_type", "incident"),
         "people_affected": request.people_affected,
         "special_assistance": request.special_assistance,
         "urgency": request.urgency,
@@ -1141,8 +1143,10 @@ def set_admin_active(admin_id: int, is_active: bool, db: Session = Depends(get_d
 
 
 @router.get("/requests")
-def list_requests(status: str | None = None, district: str | None = None, limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0), db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
+def list_requests(status: str | None = None, district: str | None = None, request_type: str | None = Query(default=None, pattern="^(sos|incident)$"), limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0), db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
     query = db.query(HelpRequest)
+    if request_type:
+        query = query.filter(HelpRequest.request_type == request_type)
     if status:
         query = query.filter(HelpRequest.status == status)
     if district:
@@ -1187,8 +1191,13 @@ def review_incident(request_id: int, data: IncidentReview, db: Session = Depends
     request = db.query(HelpRequest).filter(HelpRequest.id == request_id).with_for_update().first()
     if request is None:
         raise HTTPException(status_code=404, detail="Help request not found.")
+    if getattr(request, "request_type", "incident") == "sos":
+        raise HTTPException(status_code=409, detail="SOS requests are dispatched from the SOS Alerts module and cannot be published as citizen incident reports.")
     if getattr(request, "review_status", "Pending") != "Pending":
         raise HTTPException(status_code=409, detail="This incident has already been reviewed.")
+
+    if data.decision == "accept" and not data.location_verified:
+        raise HTTPException(status_code=422, detail="Confirm that you reviewed and verified the reported location before publishing an alert.")
 
     now = datetime.now(timezone.utc)
     request.reviewed_by_admin_id = admin.id
@@ -1221,7 +1230,7 @@ def review_incident(request_id: int, data: IncidentReview, db: Session = Depends
     )
     db.add(alert)
     record_status(db, help_request_id=request.id, status=request.status, actor_role="admin", note="Incident report verified; an official district alert was published.")
-    log_action(db, admin, "incident_report_verified_and_alert_published", "help_request", request.id, f"Published alert: {title}")
+    log_action(db, admin, "incident_report_verified_and_alert_published", "help_request", request.id, f"Location verified; published alert: {title}")
     db.flush()
     log_action(db, admin, "alert_published", "alert", alert.id, f"Created from verified incident HELP-{request.id}")
     db.commit()
@@ -1460,11 +1469,47 @@ def expire_alert(alert_id: int, db: Session = Depends(get_db), admin: AdminUser 
 
 
 @router.get("/audit-logs")
-def audit_logs(limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0), db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
-    query = db.query(AdminAuditLog)
+def audit_logs(
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    search: str | None = Query(default=None, max_length=200),
+    module: str | None = Query(default=None, pattern="^(resources|incidents|alerts|people|organizations|other)$"),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+    admin: AdminUser = Depends(get_current_admin),
+):
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=422, detail="Start date must be on or before the end date.")
+    resource_targets = ("resource_item", "resource_asset", "resource_request", "resource_request_batch", "resource_catalog")
+    module_targets = {
+        "resources": resource_targets,
+        "incidents": ("help_request",),
+        "alerts": ("alert",),
+        "people": ("user", "admin_user"),
+        "organizations": ("organization",),
+    }
+    known_targets = tuple(target for targets in module_targets.values() for target in targets)
+    query = db.query(AdminAuditLog).outerjoin(AdminUser, AdminAuditLog.admin_user_id == AdminUser.id)
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.filter(or_(
+            AdminAuditLog.action.ilike(pattern),
+            AdminAuditLog.target_type.ilike(pattern),
+            AdminAuditLog.details.ilike(pattern),
+            AdminUser.full_name.ilike(pattern),
+            cast(AdminAuditLog.target_id, String).ilike(pattern),
+        ))
+    if module in module_targets:
+        query = query.filter(AdminAuditLog.target_type.in_(module_targets[module]))
+    elif module == "other":
+        query = query.filter(or_(AdminAuditLog.target_type.is_(None), ~AdminAuditLog.target_type.in_(known_targets)))
+    if start_date:
+        query = query.filter(func.date(AdminAuditLog.created_at) >= start_date.isoformat())
+    if end_date:
+        query = query.filter(func.date(AdminAuditLog.created_at) <= end_date.isoformat())
     total = query.count()
     rows = (query.with_entities(AdminAuditLog, AdminUser.full_name)
-        .outerjoin(AdminUser, AdminAuditLog.admin_user_id == AdminUser.id)
         .order_by(AdminAuditLog.created_at.desc(), AdminAuditLog.id.desc()).offset(offset).limit(limit).all())
     return {"total": total, "limit": limit, "offset": offset, "items": [{
         "id": row.id, "admin_user_id": row.admin_user_id, "action": row.action,

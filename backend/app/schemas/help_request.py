@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class HelpRequestCreate(BaseModel):
+    request_type: str = Field(default="incident", pattern="^(sos|incident)$")
     district: str = Field(..., min_length=1, max_length=100)
     lac: str = Field(..., min_length=1, max_length=150)
 
@@ -46,6 +47,7 @@ class HelpRequestResponse(BaseModel):
     longitude: Optional[float] = None
 
     emergency_type: str
+    request_type: str = "incident"
     people_affected: int
 
     special_assistance: Optional[str] = None

@@ -1,7 +1,8 @@
 """Reference tables loaded from KSDMA datasets (see import_ksdma.py).
 
 These remain source/reference records for the chatbot. Relief camps can be copied into the
-managed shelter directory through an admin review step; source rows stay available here.
+managed shelter directory through admin review or an explicit demo-approval import; source
+rows stay available here.
 No personal data is stored here (no owner names, phone numbers of individuals, addresses).
 """
 from sqlalchemy import Column, Integer, String, Float, Text, Index
