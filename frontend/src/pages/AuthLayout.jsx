@@ -56,7 +56,6 @@ export default function AuthLayout({ variant, role, children }) {
     : role === "rescuer"
       ? "/auth-login-rescuer.jpg"
       : "/auth-login-citizen.jpg";
-
   return (
     <div className="auth-shell" data-role={role}>
       <div className="auth-card2">
@@ -77,7 +76,6 @@ export default function AuthLayout({ variant, role, children }) {
             </div>
           )}
         </aside>
-
         <section className="form-side">{children}</section>
       </div>
     </div>

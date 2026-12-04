@@ -96,6 +96,18 @@ function extractLacs(data) {
   return [];
 }
 
+/* 0-4 score, used only for the advisory hint (the real rule is 8+ chars) */
+function passwordScore(password) {
+  let score = 0;
+  if (password.length >= 8) score++;
+  if (/[A-Z]/.test(password)) score++;
+  if (/[0-9]/.test(password)) score++;
+  if (/[^A-Za-z0-9]/.test(password)) score++;
+  return score;
+}
+
+const SCORE_LABELS = ["Too weak", "Weak", "Fair", "Good", "Strong"];
+
 function Field({ icon, children }) {
   return (
     <div className="field">
@@ -136,6 +148,7 @@ export default function Signup() {
 
   const [role, setRole] = useState("citizen");
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
   const [districts, setDistricts] = useState(DISTRICTS);
   const [districtRows, setDistrictRows] = useState([]);
@@ -152,6 +165,10 @@ export default function Signup() {
     organization_code: "",
     rescuer_id: "",
   });
+
+  const score = passwordScore(form.password);
+  const passwordsMatch = form.confirm.length > 0 && form.password === form.confirm;
+  const passwordsDiffer = form.confirm.length > 0 && form.password !== form.confirm;
 
   const allLacs = useMemo(() => {
     return extractLacs(lacData)
@@ -243,6 +260,15 @@ export default function Signup() {
   function changeRole(nextRole) {
     setRole(nextRole);
     setError("");
+
+    // Don't carry rescuer-only values over when switching back to citizen.
+    if (nextRole === "citizen") {
+      setForm((previous) => ({
+        ...previous,
+        organization_code: "",
+        rescuer_id: "",
+      }));
+    }
   }
 
   function changeDistrict(event) {
@@ -257,7 +283,13 @@ export default function Signup() {
 
   async function handleSubmit(event) {
     event.preventDefault();
+    if (loading || success) return;
     setError("");
+
+    if (form.full_name.trim().length < 2) {
+      setError("Please enter your full name.");
+      return;
+    }
 
     if (form.password.length < 8) {
       setError("Password must be at least 8 characters.");
@@ -279,10 +311,7 @@ export default function Signup() {
       return;
     }
 
-    if (
-      role === "rescuer" &&
-      !form.organization_code.trim()
-    ) {
+    if (role === "rescuer" && !form.organization_code.trim()) {
       setError("Organization code is required for rescuers.");
       return;
     }
@@ -294,7 +323,7 @@ export default function Signup() {
 
     const body = {
       full_name: form.full_name.trim(),
-      email: form.email.trim(),
+      email: form.email.trim().toLowerCase(),
       password: form.password,
       role,
       district: form.district,
@@ -330,17 +359,14 @@ export default function Signup() {
         throw new Error(detail || "Registration failed.");
       }
 
-      if (role === "rescuer") {
-        window.alert(
-          "Registration submitted successfully! Your rescuer account is awaiting administrator approval."
-        );
-      } else {
-        window.alert(
-          "Account created successfully! Please log in with your email and password."
-        );
-      }
+      // In-page message instead of window.alert, then go to login.
+      setSuccess(
+        role === "rescuer"
+          ? "Registration submitted. Your rescuer account is awaiting administrator approval."
+          : "Account created. Taking you to login..."
+      );
 
-      navigate("/login");
+      setTimeout(() => navigate("/login"), 2500);
     } catch (err) {
       setError(
         err.message ||
@@ -421,12 +447,31 @@ export default function Signup() {
           onChange={update}
         />
 
+        {form.password && (
+          <div className="pw-meter" aria-live="polite">
+            <div className="pw-bar">
+              <i data-level={score} style={{ width: `${score * 25}%` }} />
+            </div>
+            <span className={`pw-hint level-${score}`}>
+              {SCORE_LABELS[score]}
+              {form.password.length < 8 && " - use at least 8 characters"}
+            </span>
+          </div>
+        )}
+
         <PasswordField
           name="confirm"
           placeholder="Confirm Password"
           value={form.confirm}
           onChange={update}
         />
+
+        {passwordsDiffer && (
+          <span className="pw-hint level-0">Passwords do not match yet</span>
+        )}
+        {passwordsMatch && (
+          <span className="pw-hint level-4">Passwords match</span>
+        )}
 
         <Field icon="pin">
           <select
@@ -437,7 +482,7 @@ export default function Signup() {
           >
             <option value="">Select District</option>
 
-            {DISTRICTS.map((district) => (
+            {districts.map((district) => (
               <option key={district} value={district}>
                 {district}
               </option>
@@ -459,8 +504,8 @@ export default function Signup() {
                 : lacLoading
                   ? "Loading LACs…"
                   : lacOptions.length > 0
-                  ? "Select Nearest LAC"
-                  : "No LACs found for this district"}
+                    ? "Select Nearest LAC"
+                    : "No LACs found for this district"}
             </option>
 
             {lacOptions.map((lac) => (
@@ -483,10 +528,16 @@ export default function Signup() {
           </p>
         )}
 
+        {success && (
+          <p className="msg success" role="status">
+            {success}
+          </p>
+        )}
+
         <button
           type="submit"
           className="primary"
-          disabled={loading}
+          disabled={loading || !!success}
         >
           {loading
             ? "Creating Account..."

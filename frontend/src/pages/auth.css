@@ -1,614 +1,776 @@
-/* =========================================
-   KAAVALAL AUTHENTICATION PAGES
-   Citizen: Blue | Rescuer: Green
-   ========================================= */
+/* ==================================
+   KAAVALAL auth.css (login + signup)
+   Image lives at frontend/public/auth_signin_citizen.jpeg
+================================== */
 
 * {
   box-sizing: border-box;
 }
 
-html {
+html,
+body,
+#root {
+  width: 100%;
   min-height: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
+  margin: 0;
 }
 
 body {
-  min-height: 100vh;
-  margin: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  font-family: "Inter", "Segoe UI", sans-serif;
+  background: #0a0a0b;
 }
 
-#root {
-  min-height: 100vh;
-}
-
-/* Main page */
+/* ==================================
+   MAIN LAYOUT
+================================== */
 
 .auth-shell {
-  --accent: #1f5fbf;
-  --accent-dark: #174a97;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
 
   width: 100%;
-  min-height: 100vh;
-  min-height: 100dvh;
-  height: auto;
+  height: 100vh;
+  height: 100dvh;
 
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  margin: 0;
+  padding: 0;
 
-  padding: 24px;
-  background: #eef3fb;
-
-  font-family: "Poppins", system-ui, sans-serif;
-
-  overflow: visible;
+  overflow: hidden;
+  background: #0a0a0b;
 }
-
-.auth-shell[data-role="rescuer"] {
-  --accent: #168b58;
-  --accent-dark: #116b43;
-}
-
-/* Main card */
 
 .auth-card2 {
-  width: 100%;
-  max-width: 1020px;
-  min-width: 0;
-
   display: grid;
-  grid-template-columns: 42% 58%;
+  grid-template-columns: 44% 56%;
 
-  background: #fff;
-  border: 1px solid #d5e3f5;
-  border-radius: 12px;
+  width: 100%;
+  height: 100%;
 
-  box-shadow: 0 8px 28px rgba(20, 60, 120, 0.10);
+  margin: 0;
+  padding: 0;
 
   overflow: hidden;
 }
 
-/* Left image panel */
+/* ==================================
+   LEFT IMAGE PANEL
+   (scoped so the dashboard's .panel card style can't override it)
+================================== */
 
-.panel {
+.auth-shell .panel {
   position: relative;
-
-  min-width: 0;
-  min-height: 640px;
 
   display: flex;
   flex-direction: column;
-  align-items: center;
   justify-content: space-between;
+  align-items: flex-start;
 
-  padding: 42px 22px 28px;
+  width: 100%;
+  height: 100%;
+
+  min-width: 0;
+  min-height: 0;
+
+  padding: 55px;
 
   color: #fff;
-  text-align: center;
 
-  background-color: #174a70;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 
+  background-color: #0d0d0f;
   background-image:
     linear-gradient(
-      to bottom,
-      rgba(13, 70, 120, 0.10),
-      rgba(5, 30, 55, 0.25)
+      180deg,
+      rgba(0, 0, 0, 0.35) 0%,
+      rgba(20, 0, 2, 0.2) 40%,
+      rgba(30, 0, 4, 0.88) 100%
     ),
-    var(--panel-img, url("/hero-bg.jpg"));
+    var(--panel-image, url("/auth_signin_citizen.jpeg"));
 
   background-size: cover;
-  background-position: center;
+  background-position: center center;
   background-repeat: no-repeat;
+
+  overflow: hidden;
 }
 
-.panel::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-
-  background: linear-gradient(
-    to bottom,
-    rgba(13, 70, 120, 0.10) 0%,
-    rgba(13, 70, 120, 0.10) 45%,
-    rgba(5, 30, 55, 0.55) 100%
-  );
-}
-
-.panel-login::before {
-  background: linear-gradient(
-    to bottom,
-    rgba(5, 25, 45, 0.20) 0%,
-    rgba(5, 25, 45, 0.20) 50%,
-    rgba(5, 25, 45, 0.70) 100%
-  );
-}
-
-.panel > * {
-  position: relative;
-  z-index: 1;
-}
+/* ==================================
+   BRANDING
+================================== */
 
 .panel-brand {
-  width: 100%;
-  margin-top: 0;
+  position: relative;
+  z-index: 2;
+
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
-.panel-brand svg {
-  display: block;
-  margin: 0 auto;
+.panel-brand svg,
+.panel-brand img {
+  margin-bottom: 18px;
 }
 
 .panel-brand h2 {
-  margin: 8px 0 4px;
+  margin: 0;
+
+  color: #fff;
+
   font-size: 34px;
   font-weight: 800;
-  letter-spacing: 1px;
+  letter-spacing: 3px;
 }
 
 .panel-brand p {
-  margin: 0;
+  margin: 12px 0 0;
+
+  color: rgba(255, 255, 255, 0.95);
+
   font-size: 17px;
-  line-height: 1.4;
-  opacity: 0.98;
+  line-height: 1.7;
+}
+
+/* ==================================
+   FEATURES
+================================== */
+
+.panel-features {
+  position: relative;
+  z-index: 2;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 30px;
+
+  margin-bottom: 20px;
+}
+
+.panel-features div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  color: #fff;
+}
+
+.panel-features svg {
+  flex-shrink: 0;
+  color: #ff5a63;
+}
+
+.panel-features span {
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 600;
 }
 
 .panel-foot {
-  font-size: 13px;
-  opacity: 0.98;
+  position: relative;
+  z-index: 2;
+
+  margin-bottom: 20px;
+
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 1px;
 }
 
-.panel-features {
-  width: 100%;
+/* ==================================
+   RIGHT FORM AREA
+================================== */
 
-  display: flex;
-  justify-content: space-around;
-  gap: 8px;
-
-  padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.35);
-}
-
-.panel-features > div {
+.form-side {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
 
-  font-size: 12px;
-  line-height: 1.35;
+  width: 100%;
+  height: 100%;
+
+  min-width: 0;
+  min-height: 0;
+
+  padding: 40px 55px;
+
+  overflow-y: auto;
+  overflow-x: hidden;
+
+  background: #0a0a0b;
+  color: #fff;
 }
 
-/* Right form panel */
+.form-side > * {
+  width: 100%;
+  max-width: 460px;
+}
 
-.form-side {
-  min-width: 0;
+/* centre vertically without clipping on short screens */
+.form-side > *:first-child {
+  margin-top: auto;
+}
 
-  display: flex;
-  align-items: center;
-
-  padding: 34px 32px;
+.form-side > *:last-child {
+  margin-bottom: auto;
 }
 
 .form {
-  width: 100%;
-  min-width: 0;
-
   display: flex;
   flex-direction: column;
-  gap: 12px;
 }
 
-.form h1 {
-  margin: 0;
+/* ==================================
+   HEADINGS AND TEXT
+================================== */
 
-  color: #0e2a57;
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1.3;
+.form-side h1,
+.form-side h2,
+.form-side h3 {
+  color: #fff;
+}
+
+.form-side h1 {
+  margin: 0 0 5px;
+  font-size: 32px;
+  font-weight: 750;
+}
+
+.form-side p,
+.form .sub {
+  margin: 0;
+  color: #b5b5bd;
 }
 
 .form .sub {
-  margin: -5px 0 5px;
-
-  color: #5d7391;
-  font-size: 13px;
-  line-height: 1.5;
+  margin-bottom: 4px;
 }
 
-/* Citizen / Rescuer selector */
+/* ==================================
+   ROLE TOGGLE
+================================== */
 
-.auth-shell .role-toggle {
-  width: 100%;
-
-  display: flex;
-  gap: 12px;
-
-  margin: 2px 0 5px;
-}
-
-.auth-shell .role-toggle button {
-  all: unset;
-
-  flex: 1;
-  min-width: 0;
-  height: 42px;
-
+.role-toggle {
   display: flex;
   align-items: center;
+
+  width: 100%;
+  max-width: 420px;
+
+  padding: 5px;
+  margin: 15px 0 25px;
+
+  background: #161618;
+  border: 1px solid #2a2a2e;
+  border-radius: 11px;
+}
+
+.role-toggle button {
+  flex: 1;
+
+  display: flex;
   justify-content: center;
-  gap: 7px;
+  align-items: center;
+  gap: 9px;
 
-  padding: 0 8px;
+  padding: 13px;
 
-  border: 1px solid #d5dde8;
+  border: none;
   border-radius: 8px;
 
-  background: #fff;
-  color: #4a5f7a;
+  background: transparent;
+  color: #b5b5bd;
 
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 
   cursor: pointer;
-  transition: background 0.2s ease, color 0.2s ease;
+  transition: 0.25s ease;
 }
 
-.auth-shell .role-toggle button.active {
-  background: var(--accent);
-  border-color: var(--accent);
+.role-toggle button:hover {
   color: #fff;
 }
 
-.auth-shell .role-toggle button:focus-visible {
-  outline: 3px solid rgba(31, 95, 191, 0.25);
-  outline-offset: 2px;
+.role-toggle button.active {
+  background: #d4202a;
+  color: #fff;
+
+  box-shadow: 0 3px 12px rgba(212, 32, 42, 0.4);
 }
 
-/* Input fields */
+/* ==================================
+   FIELDS (icon inside input, eye on the right)
+================================== */
 
 .field {
-  width: 100%;
-  min-width: 0;
-  min-height: 43px;
-
-  display: flex;
-  align-items: center;
-  gap: 10px;
-
-  padding: 0 11px;
-
-  border: 1px solid #d5dde8;
-  border-radius: 8px;
-
-  background: #fff;
-  color: #6b7f99;
-
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.field:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(31, 95, 191, 0.10);
+  position: relative;
+  margin-bottom: 14px;
 }
 
 .field-icon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+
   display: flex;
-  flex-shrink: 0;
+  align-items: center;
+
+  color: #8a8a93;
+  pointer-events: none;
 }
 
 .field input,
-.field select {
-  flex: 1;
-  min-width: 0;
-  width: 100%;
-  height: 41px;
+.field select,
+.field textarea {
+  padding-left: 44px;
+}
 
+.field input[type="password"],
+.field input[name="password"],
+.field input[name="confirm"] {
+  padding-right: 46px;
+}
+
+.eye {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 34px;
+  height: 34px;
   padding: 0;
 
+  background: none;
   border: none;
-  outline: none;
+  border-radius: 6px;
 
-  background: transparent;
-
-  font-family: inherit;
-  font-size: 12px;
-  color: #1b2f4d;
-}
-
-.field input::placeholder {
-  color: #8497ae;
-  opacity: 1;
-}
-
-.field select {
+  color: #8a8a93;
   cursor: pointer;
 }
 
-.field select:disabled {
-  color: #9fb0c4;
+.eye:hover {
+  color: #fff;
+}
+
+/* ==================================
+   INPUTS
+================================== */
+
+.form-side input,
+.form-side select,
+.form-side textarea {
+  width: 100%;
+  max-width: 100%;
+
+  padding: 14px 15px;
+
+  background: #141416;
+  color: #fff;
+
+  border: 1px solid #35353a;
+  border-radius: 8px;
+
+  outline: none;
+  font-size: 14px;
+  font-family: inherit;
+
+  transition: 0.2s ease;
+}
+
+.form-side select option {
+  background: #141416;
+  color: #fff;
+}
+
+.form-side input:focus,
+.form-side select:focus,
+.form-side textarea:focus {
+  border-color: #ef3340;
+  box-shadow: 0 0 0 3px rgba(239, 51, 64, 0.18);
+}
+
+.form-side input::placeholder,
+.form-side textarea::placeholder {
+  color: #8a8a93;
+}
+
+.form-side label {
+  color: #ececf0;
+  font-size: 14px;
+}
+
+.form-side select:disabled {
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
-.auth-shell .field input:-webkit-autofill {
-  -webkit-box-shadow: 0 0 0 40px #fff inset;
-  -webkit-text-fill-color: #1b2f4d;
-}
+/* ==================================
+   REMEMBER ME / FORGOT PASSWORD ROW
+================================== */
 
-.auth-shell .field .eye {
-  all: unset;
-
-  flex-shrink: 0;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  padding: 4px;
-
-  color: #6b7f99;
-  cursor: pointer;
-}
-
-/* Login options */
-
-.options {
+.form .row,
+.form .remember,
+.form .form-row,
+.form .options,
+.form .remember-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 
-  font-size: 12px;
+  margin: 2px 0 16px;
+
+  font-size: 14px;
 }
 
-.options a {
-  color: var(--accent);
-  text-decoration: none;
-}
-
-.remember {
+.form .row label,
+.form .remember label,
+.form .remember-row label,
+.form .options label {
   display: flex;
   align-items: center;
   gap: 8px;
-
-  color: #1b2f4d;
   cursor: pointer;
 }
 
-.remember input {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
-}
+/* ==================================
+   BUTTONS
+================================== */
 
-/* Primary button */
-
-.auth-shell button.primary {
-  all: unset;
-
-  box-sizing: border-box;
+.form-side button.primary,
+.form-side button[type="submit"] {
   width: 100%;
-  min-height: 43px;
+  padding: 14px 18px;
 
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  border: none;
+  border-radius: 8px;
 
-  margin-top: 3px;
-  padding: 0 12px;
-
-  border-radius: 7px;
-
-  background: var(--accent);
+  background: #d4202a;
   color: #fff;
 
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
 
   cursor: pointer;
-  transition: background 0.2s ease;
+  transition: 0.25s ease;
 }
 
-.auth-shell button.primary:hover {
-  background: var(--accent-dark);
+.form-side button.primary:not(:disabled):hover,
+.form-side button[type="submit"]:not(:disabled):hover {
+  background: #ef3340;
+  transform: translateY(-1px);
 }
 
-.auth-shell button.primary:disabled {
-  opacity: 0.6;
-  cursor: wait;
+.form-side button:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
-/* Signup / login links */
+/* ==================================
+   MESSAGES + SWITCH LINK
+================================== */
 
-.switch {
-  margin: 3px 0 0;
-  padding-bottom: 3px;
+.form .msg {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
 
+.form .msg.error {
+  color: #ff8a8a;
+}
+
+.form .msg.success {
+  color: #6ee7a8;
+}
+
+.form .switch {
+  margin-top: 16px;
   text-align: center;
-
-  color: #5d7391;
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: 14px;
 }
 
-.switch a {
-  margin-left: 4px;
+/* ==================================
+   PASSWORD STRENGTH HINTS (signup)
+================================== */
 
-  color: var(--accent);
-  font-weight: 600;
+.form .pw-meter {
+  margin: -4px 0 12px;
+}
+
+.form .pw-bar {
+  height: 4px;
+  background: #232327;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.form .pw-bar i {
+  display: block;
+  height: 100%;
+  background: #e5484d;
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.form .pw-bar i[data-level="3"] {
+  background: #f5a524;
+}
+
+.form .pw-bar i[data-level="4"] {
+  background: #30a46c;
+}
+
+.form .pw-hint {
+  display: block;
+  margin: 6px 0 10px;
+  font-size: 12px;
+  color: #8a8a93;
+}
+
+.form .pw-hint.level-0,
+.form .pw-hint.level-1 {
+  color: #ff8a8a;
+}
+
+.form .pw-hint.level-2,
+.form .pw-hint.level-3 {
+  color: #f5a524;
+}
+
+.form .pw-hint.level-4 {
+  color: #6ee7a8;
+}
+
+/* ==================================
+   LINKS + CHECKBOX
+================================== */
+
+.form-side a {
+  color: #ff6b73;
   text-decoration: none;
 }
 
-.switch a:hover,
-.options a:hover {
+.form-side a:hover {
+  color: #ff9aa0;
   text-decoration: underline;
 }
 
-/* Validation messages */
-
-.msg {
-  margin: 0;
-  padding: 9px 12px;
-
-  border-radius: 8px;
-
-  font-size: 12px;
-  line-height: 1.5;
-  text-align: center;
-
-  overflow-wrap: anywhere;
+.form-side input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  accent-color: #d4202a;
+  cursor: pointer;
 }
 
-.msg.error {
-  background: #fdecea;
-  color: #c0392b;
+/* ==================================
+   SCROLLBAR
+================================== */
+
+.form-side::-webkit-scrollbar {
+  width: 6px;
 }
 
-.msg.success {
-  background: #e7f6ec;
-  color: #1e8449;
+.form-side::-webkit-scrollbar-track {
+  background: #0a0a0b;
 }
 
-/* Responsive layout */
+.form-side::-webkit-scrollbar-thumb {
+  background: #3a3a40;
+  border-radius: 10px;
+}
 
-@media (max-width: 820px) {
-  .auth-shell {
-    align-items: flex-start;
-    padding: 18px 12px;
-  }
+/* ==================================
+   LAPTOP AND TABLET
+================================== */
+
+@media (max-width: 1000px) and (min-width: 601px) {
 
   .auth-card2 {
-    grid-template-columns: 1fr;
-    max-width: 520px;
-    overflow: hidden;
+    grid-template-columns: 40% 60%;
   }
 
-  .panel {
-    min-height: 200px;
-    padding: 20px 16px;
-
-    background-position: center 42%;
-  }
-
-  .panel-brand svg {
-    width: 44px;
-    height: 50px;
+  .auth-shell .panel {
+    padding: 30px;
   }
 
   .panel-brand h2 {
-    margin: 5px 0 2px;
-    font-size: 25px;
+    font-size: 26px;
+  }
+
+  .panel-features {
+    gap: 15px;
+  }
+
+  .form-side {
+    padding: 25px;
+  }
+}
+
+/* ==================================
+   MOBILE
+================================== */
+
+@media (max-width: 600px) {
+
+  .auth-shell {
+    position: relative;
+
+    width: 100%;
+    height: auto;
+
+    min-height: 100vh;
+    min-height: 100dvh;
+
+    overflow: auto;
+  }
+
+  .auth-card2 {
+    display: flex;
+    flex-direction: column;
+
+    width: 100%;
+    height: auto;
+    min-height: 100vh;
+  }
+
+  .auth-shell .panel {
+    width: 100%;
+    height: 230px;
+    min-height: 230px;
+
+    padding: 22px;
+
+    background-position: center 45%;
+  }
+
+  .panel-brand svg {
+    width: 42px;
+    height: 48px;
+  }
+
+  .panel-brand h2 {
+    font-size: 23px;
   }
 
   .panel-brand p {
-    font-size: 14px;
+    margin-top: 6px;
+    font-size: 13px;
   }
 
-  .panel-foot,
   .panel-features {
     display: none;
   }
 
-  .form-side {
-    display: block;
-    padding: 26px 22px;
+  .panel-foot {
+    font-size: 12px;
   }
 
-  .form {
-    gap: 12px;
+  .form-side {
+    width: 100%;
+    height: auto;
+
+    min-height: calc(100vh - 230px);
+
+    padding: 30px 20px;
+
+    overflow: visible;
+  }
+
+  .form-side h1 {
+    font-size: 27px;
   }
 }
 
-/* Small mobile screens */
+/* ==================================
+   SMALL MOBILE
+================================== */
 
-@media (max-width: 420px) {
-  .auth-shell {
-    padding: 10px;
-  }
-
-  .auth-card2 {
-    border-radius: 10px;
-  }
-
-  .panel {
-    min-height: 155px;
-    padding: 15px 12px;
-  }
-
-  .panel-brand svg {
-    width: 38px;
-    height: 44px;
-  }
-
-  .panel-brand h2 {
-    font-size: 22px;
-  }
-
-  .panel-brand p {
-    font-size: 13px;
-  }
+@media (max-width: 380px) {
 
   .form-side {
-    padding: 22px 16px;
+    padding: 20px 14px;
   }
 
-  .form h1 {
-    font-size: 22px;
-  }
-
-  .auth-shell .role-toggle {
-    gap: 8px;
-  }
-
-  .auth-shell .role-toggle button {
+  .role-toggle button {
+    padding: 10px 6px;
     font-size: 12px;
   }
 }
 
-/* Fix mouse-wheel scrolling on authentication pages */
-html,
-body,
-#root {
-  min-height: 100%;
-  height: auto;
+/* ==================================
+   SIGNUP INPUT ICON ALIGNMENT FIX
+================================== */
+
+.form-side .field {
+    position: relative;
+    width: 100%;
 }
 
-html,
-body {
-  margin: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+.form-side .field-icon {
+    position: absolute;
+    left: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    width: 18px;
+    height: 18px;
+
+    color: #8a8a93;
+    pointer-events: none;
+    z-index: 2;
 }
 
-.auth-shell {
-  min-height: 100vh;
-  min-height: 100dvh;
-  height: auto !important;
-  overflow: visible !important;
-  overflow-x: clip !important;
-  overflow-y: visible !important;
-  align-items: flex-start !important;
-  box-sizing: border-box;
-  padding: 24px 16px;
+.form-side .field-icon svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
 }
 
-.auth-card2 {
-  flex-shrink: 0;
-  margin: auto;
-  max-height: none !important;
-  overflow: visible !important;
+/* Reserve space for left-side icons */
+.form-side .field input,
+.form-side .field select,
+.form-side .field textarea {
+    width: 100%;
+    padding-left: 48px !important;
+    min-height: 49px;
 }
 
-.form-side {
-  min-width: 0;
-  overflow: visible !important;
+/* Reserve space for password visibility button */
+.form-side .field input[name="password"],
+.form-side .field input[name="confirm"] {
+    padding-right: 48px !important;
 }
 
-.form-side > form {
-  width: 100%;
-  min-width: 0;
+/* Password visibility icon */
+.form-side .field .eye {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+
+    z-index: 3;
+    width: 34px;
+    height: 34px;
+}
+
+/* Consistent dropdown alignment */
+.form-side .field select {
+    cursor: pointer;
+    padding-right: 35px;
 }
