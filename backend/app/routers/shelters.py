@@ -6,10 +6,18 @@ import uuid
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
-
 import requests
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, Request
+
+from fastapi import (
+    APIRouter,
+    Request,
+    Query,
+    UploadFile,
+    File,
+)
+
 from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, func
 from sqlalchemy.orm import Session
@@ -30,7 +38,40 @@ from app.services.request_tracking import record_status, event_public
 router = APIRouter(prefix="/api/shelters", tags=["Shelters"])
 admin_router = APIRouter(prefix="/api/admin/shelters", tags=["Shelters"])
 
+DISTRICT_GEOJSON = (
+    Path(__file__).resolve().parents[3]
+    / "frontend"
+    / "public"
+    / "Data"
+    / "Kerala_districts.geojson"
+)
 
+LAC_LOCATIONS = (
+    Path(__file__).resolve().parents[3]
+    / "frontend"
+    / "src"
+    / "dashboard-ui"
+    / "lac_locations.json"
+)
+
+ALLOWED_ID_PHOTO_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+}
+
+MAX_ID_PHOTO_BYTES = 5 * 1024 * 1024
+
+SHELTER_REQUEST_UPLOAD_DIR = (
+    Path(__file__).resolve().parents[2]
+    / "uploads"
+    / "shelter_requests"
+)
+
+SHELTER_REQUEST_UPLOAD_DIR.mkdir(
+    parents=True,
+    exist_ok=True,
+)
 class ShelterCreate(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     building_type: str = Field(min_length=2, max_length=80)
@@ -40,10 +81,6 @@ class ShelterCreate(BaseModel):
     latitude: float = Field(ge=8.0, le=13.0)
     longitude: float = Field(ge=74.0, le=78.0)
     capacity: int = Field(gt=0, le=100000)
-    is_active: bool = True
-    source_key: str | None = Field(default=None, max_length=120)
-    source_name: str | None = Field(default=None, max_length=100)
-    source_row: int | None = Field(default=None, ge=1)
 
 
 class ShelterLocationCheck(BaseModel):
@@ -82,11 +119,6 @@ class AssignShelter(BaseModel):
 
 
 DISTRICT_BOUNDARIES = Path(__file__).resolve().parents[3] / "frontend" / "public" / "Data" / "Kerala_districts.geojson"
-LAC_LOCATIONS = Path(__file__).resolve().parents[3] / "frontend" / "src" / "dashboard-ui" / "lac_locations.json"
-SHELTER_REQUEST_UPLOAD_DIR = Path(__file__).resolve().parents[1] / "uploads" / "shelter_requests"
-SHELTER_REQUEST_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-MAX_ID_PHOTO_BYTES = 5 * 1024 * 1024
-ALLOWED_ID_PHOTO_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 DISTRICT_ALIASES = {
     "trivandrum": "thiruvananthapuram",
     "trichur": "thrissur",
@@ -101,13 +133,25 @@ def _district_key(value):
 
 
 @lru_cache(maxsize=1)
-def _load_district_features():
+@lru_cache(maxsize=1)
+def _load_lac_points():
     try:
-        with DISTRICT_BOUNDARIES.open("r", encoding="utf-8") as stream:
-            return json.load(stream).get("features", [])
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=503, detail="District boundary data is unavailable; shelter coordinates cannot be verified.") from exc
+        with LAC_LOCATIONS.open("r", encoding="utf-8") as stream:
+            rows = json.load(stream).get("constituencies", [])
 
+        return [
+            row for row in rows
+            if row.get("district")
+            and row.get("lac_name")
+            and row.get("latitude") is not None
+            and row.get("longitude") is not None
+        ]
+
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="LAC coordinate data is unavailable; reference camps cannot be imported safely."
+        ) from exc
 
 def _point_in_ring(longitude, latitude, ring):
     inside = False
@@ -131,7 +175,25 @@ def _point_in_polygon(longitude, latitude, rings):
         _point_in_ring(longitude, latitude, hole) for hole in rings[1:]
     )
 
+@lru_cache(maxsize=1)
 
+def _load_district_features():
+    try:
+        with DISTRICT_GEOJSON.open("r", encoding="utf-8") as stream:
+            data = json.load(stream)
+
+        features = data.get("features", [])
+
+        if not features:
+            raise ValueError("District GeoJSON contains no features.")
+
+        return features
+
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Kerala district boundary data is unavailable."
+        ) from exc
 def _coordinate_in_district(latitude, longitude, district):
     feature = next(
         (item for item in _load_district_features()
@@ -453,21 +515,6 @@ def admin_active(shelter_id: int, is_active: bool, db: Session = Depends(get_db)
         raise HTTPException(status_code=409, detail="Review and confirm this shelter's location, LAC, and capacity before activating it.")
     shelter.is_active = int(is_active)
     db.commit()
-    return shelter_public(shelter)
-
-
-@admin_router.patch("/{shelter_id}/review")
-def admin_review(shelter_id: int, db: Session = Depends(get_db), admin: AdminUser = Depends(get_current_admin)):
-    if admin.must_change_password:
-        raise HTTPException(status_code=403, detail="Change your temporary password before using the admin console.")
-    shelter = db.get(Shelter, shelter_id)
-    if not shelter:
-        raise HTTPException(status_code=404, detail="Shelter not found.")
-    if shelter.source_name == "KSDMA" and shelter.capacity < 1:
-        raise HTTPException(status_code=409, detail="Enter and save the current confirmed capacity before completing this camp's review.")
-    shelter.needs_review = False
-    db.commit()
-    db.refresh(shelter)
     return shelter_public(shelter)
 
 

@@ -31,13 +31,6 @@ export default function Signin() {
         throw new Error(detail || "Invalid email or password.");
       }
 
-      // Keep only the newly authenticated account. A previous token in the
-      // other storage area (or the legacy key) could otherwise be reused by
-      // shelter requests and submit under the wrong role.
-      clearToken();
-      for (const storage of [localStorage, sessionStorage]) {
-        storage.removeItem("role");
-      }
       const store = remember ? localStorage : sessionStorage;
       setToken(data.access_token, { persist: remember });
       const profileResponse = await fetch(`${API_URL}/api/auth/me`, {

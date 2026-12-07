@@ -372,7 +372,6 @@ function App() {
   const [shelters, setShelters] = useState([]);
   const [activeView, setActiveView] = useState("citizen");
   const [language, setLanguage] = useState(localStorage.getItem("kaavalal_language") === "ml" ? "ml" : "en");
-  const [isSignedIn, setIsSignedIn] = useState(() => Boolean(getToken()));
 
   useEffect(() => {
     const nextView = routeLocation.state?.citizenView;
@@ -386,14 +385,6 @@ function App() {
       replace,
       state: { ...routeLocation.state, citizenView: view },
     });
-  }
-
-  function signOut() {
-    clearToken();
-    localStorage.removeItem("role");
-    sessionStorage.removeItem("role");
-    setIsSignedIn(false);
-    navigate("/login", { replace: true });
   }
 
   useEffect(() => {
