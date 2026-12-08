@@ -49,16 +49,18 @@ def test_get_hazard_weather_builds_forecast_archive_and_seasonal_summaries(monke
             "soil_moisture_0_to_7cm": [0.2] * 145,
             "temperature_2m": [28.0] * 145,
             "relative_humidity_2m": [80] * 145,
+            "cloud_cover": [60] * 145,
+            "wind_speed_10m": [12] * 145,
             "et0_fao_evapotranspiration": [0.1] * 145,
         }
     }
     archive_payload = {
         "hourly": {
-            "time": ["hour"] * (90 * 24),
-            "precipitation": [1.0] * (90 * 24),
-            "et0_fao_evapotranspiration": [0.1] * (90 * 24),
-            "soil_moisture_0_to_7cm": [0.2] * (90 * 24),
-            "soil_moisture_7_to_28cm": [0.3] * (90 * 24),
+            "time": ["hour"] * (180 * 24),
+            "precipitation": [1.0] * (180 * 24),
+            "et0_fao_evapotranspiration": [0.1] * (180 * 24),
+            "soil_moisture_0_to_7cm": [0.2] * (180 * 24),
+            "soil_moisture_7_to_28cm": [0.3] * (180 * 24),
         }
     }
     seasonal_payload = {
@@ -87,10 +89,16 @@ def test_get_hazard_weather_builds_forecast_archive_and_seasonal_summaries(monke
 
     assert len(calls) == 3
     assert result["forecast"]["forecast_hours"] == 72
+    assert result["forecast"]["cloud_cover_pct"] == [60] * 145
+    assert result["forecast"]["wind_speed_10m_kmh"] == [12] * 145
     assert result["historical_reanalysis"]["rainfall_3d_mm"] == 72.0
     assert result["historical_reanalysis"]["rainfall_7d_mm"] == 168.0
     assert result["historical_reanalysis"]["rainfall_30d_mm"] == 720.0
     assert result["historical_reanalysis"]["rainfall_90d_mm"] == 2160.0
+    assert result["historical_reanalysis"]["rainfall_60d_mm"] == 1440.0
+    assert result["historical_reanalysis"]["rainfall_180d_mm"] == 4320.0
+    assert result["historical_reanalysis"]["rainfall_60d_live_mm"] == 1440.0
+    assert result["historical_reanalysis"]["rainfall_180d_live_mm"] == 4320.0
     assert result["seasonal_outlook"]["precipitation_sum"]["next_90d_sum"] == 180.0
     assert result["seasonal_outlook"]["soil_moisture_0_to_7cm_mean"]["next_90d_mean"] == 0.25
     assert result["unavailable"] == []

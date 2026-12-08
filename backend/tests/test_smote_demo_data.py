@@ -1,27 +1,28 @@
-import json
 from pathlib import Path
-
-import pandas as pd
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 MODEL_DIR = BACKEND_DIR / "app" / "ml_model"
 
 
-def test_smote_outputs_are_tagged_and_holdouts_are_unmodified():
-    report = json.loads((MODEL_DIR / "synthetic_smote_report.json").read_text(encoding="utf-8"))
+def test_current_trainers_use_the_replaced_model_datasets():
+    expected = {
+        "drought": ("drought_risk_prediction.py", "drought_training.csv", "drought_risk_model.pkl"),
+        "flood": ("flood_risk_prediction.py", "flood_training.csv", "flood_risk_model.pkl"),
+        "landslide": ("landslide_risk_prediction.py", "landslide_training_with_score.csv", "landslide_risk_model.pkl"),
+    }
 
-    drought_train = pd.read_csv(
-        MODEL_DIR / "drought" / "synthetic_training" / "drought_smote_train.csv"
-    )
-    drought_holdout = pd.read_csv(
-        MODEL_DIR / "drought" / "synthetic_training" / "drought_holdout_untouched.csv"
-    )
-    synthetic = drought_train[drought_train["row_origin"] == "SMOTE_INTERPOLATED_SYNTHETIC"]
+    for hazard, (script_name, dataset_name, model_name) in expected.items():
+        folder = MODEL_DIR / hazard
+        script = (folder / script_name).read_text(encoding="utf-8")
+        assert (folder / dataset_name).is_file()
+        assert (folder / model_name).is_file()
+        assert dataset_name in script
+        assert model_name in script
 
-    assert report["drought"]["smote_rows_added"] == len(synthetic) == 596
-    assert len(drought_holdout) == report["drought"]["untouched_holdout_rows"] == 280
-    assert set(drought_holdout["row_origin"]) == {"UNTOUCHED_SYNTHETIC_PROXY_HOLDOUT"}
-    assert report["drought"]["class_counts_after_smote"]["0"] == report["drought"]["class_counts_after_smote"]["1"]
-    assert report["flood"]["smote_rows_added"] == 0
-    assert report["landslide_skipped"]["smote_rows_added"] == 0
+
+def test_obsolete_smote_training_and_holdout_files_are_not_runtime_dependencies():
+    for hazard in ("drought", "flood", "landslide"):
+        script = (MODEL_DIR / hazard / f"{hazard}_risk_prediction.py").read_text(encoding="utf-8")
+        assert "synthetic_training" not in script
+        assert "SMOTE_INTERPOLATED_SYNTHETIC" not in script

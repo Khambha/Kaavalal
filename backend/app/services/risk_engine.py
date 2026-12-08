@@ -145,9 +145,9 @@ def assess_location(location_id: int, name: str, latitude: float, longitude: flo
             },
             "weather_features": features.model_dump(mode="json"),
             "metadata": {
-                "source": "LIVE_ML_ENGINE" if ready else "OPEN_METEO_EXPERIMENTAL_SCENARIOS" if has_experimental else "LIVE_WEATHER_FEATURES",
-                "model_provenance": inference["model_provenance"] if ready else "UNAVAILABLE",
-                "model_version": inference["model_version"] if ready else None,
+                "source": "LIVE_ML_ENGINE" if ready else "UPDATED_PROXY_ML_SCENARIOS" if has_experimental and experimental.get("model_hazards_used") else "OPEN_METEO_EXPERIMENTAL_SCENARIOS" if has_experimental else "LIVE_WEATHER_FEATURES",
+                "model_provenance": inference["model_provenance"] if ready else "PROXY_TRAINED_NOT_CALIBRATED" if has_experimental and experimental.get("model_hazards_used") else "UNAVAILABLE",
+                "model_version": inference["model_version"] if ready else "updated-proxy-8074542" if has_experimental and experimental.get("model_hazards_used") else None,
                 "weather_updated_at": features.weather_fetched_at_utc.isoformat(),
                 "reason": None if ready else "Experimental scenario index only; a calibrated production probability is not available.",
                 "weather_feeds_unavailable": features.unavailable_feeds,

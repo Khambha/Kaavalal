@@ -33,9 +33,20 @@ class HazardFeatures(BaseModel):
     rain_3d_mm: float | None = None
     rain_7d_mm: float | None = None
     rain_14d_mm: float | None = None
+    rain_30d_mm: float | None = None
+    rain_60d_mm: float | None = None
+    rain_90d_mm: float | None = None
+    rain_180d_mm: float | None = None
+    rain_1h_mm: float | None = None
     forecast_rain_24h_mm: float | None = None
     forecast_rain_72h_mm: float | None = None
     max_hourly_intensity_mm: float | None = None
+    temperature_2m_c: float | None = None
+    temperature_max_24h_c: float | None = None
+    relative_humidity_2m_pct: float | None = None
+    cloud_cover_pct: float | None = None
+    wind_speed_10m_kmh: float | None = None
+    et0_30d_mm: float | None = None
     api_14d: float | None = None
     soil_moisture_0_7cm: float | None = None
     soil_moisture_7_28cm: float | None = None
@@ -99,6 +110,10 @@ def build_hazard_features(
     seasonal_precip = seasonal.get("precipitation_sum") or {}
     seasonal_et0 = seasonal.get("et0_fao_evapotranspiration") or {}
     precip = _numbers(forecast.get("precipitation_mm"))
+    temperature = _numbers(forecast.get("temperature_2m_c"))
+    humidity = _numbers(forecast.get("relative_humidity_2m_pct"))
+    cloud = _numbers(forecast.get("cloud_cover_pct"))
+    wind = _numbers(forecast.get("wind_speed_10m_kmh"))
     now = datetime.now(timezone.utc)
     past = precip[:120]
     # API response is the preceding 120 model hours followed by 72 forecast hours.
@@ -107,6 +122,10 @@ def build_hazard_features(
     # windows from hourly archive data only when the raw feed supplies it.
     rain_3d = round(sum(past[-72:]), 2) if len(past) == 120 else None
     rain_7d = history.get("rainfall_7d_live_mm", history.get("rainfall_7d_mm"))
+    rain_30d = history.get("rainfall_30d_live_mm", history.get("rainfall_30d_mm"))
+    rain_60d = history.get("rainfall_60d_live_mm", history.get("rainfall_60d_mm"))
+    rain_90d = history.get("rainfall_90d_live_mm", history.get("rainfall_90d_mm"))
+    rain_180d = history.get("rainfall_180d_live_mm", history.get("rainfall_180d_mm"))
     rain_14d = history.get("rainfall_14d_mm")
     rain_24h = round(sum(past[-24:]), 2) if len(past) == 120 else None
     rain_72h = rain_3d
@@ -145,9 +164,19 @@ def build_hazard_features(
         rain_3d_mm=rain_3d,
         rain_7d_mm=rain_7d,
         rain_14d_mm=rain_14d,
+        rain_30d_mm=rain_30d,
+        rain_60d_mm=rain_60d,
+        rain_90d_mm=rain_90d,
+        rain_180d_mm=rain_180d,
+        rain_1h_mm=precip[119] if len(precip) >= 120 else None,
         forecast_rain_24h_mm=forecast24,
         forecast_rain_72h_mm=forecast72,
         max_hourly_intensity_mm=max(future) if future else None,
+        temperature_2m_c=round(sum(temperature[120:144]) / len(temperature[120:144]), 2) if len(temperature) >= 144 else None,
+        temperature_max_24h_c=max(temperature[120:144]) if len(temperature) >= 144 else None,
+        relative_humidity_2m_pct=round(sum(humidity[120:144]) / len(humidity[120:144]), 2) if len(humidity) >= 144 else None,
+        cloud_cover_pct=round(sum(cloud[120:144]) / len(cloud[120:144]), 2) if len(cloud) >= 144 else None,
+        wind_speed_10m_kmh=round(sum(wind[120:144]) / len(wind[120:144]), 2) if len(wind) >= 144 else None,
         soil_moisture_0_7cm=recent_moisture_surface if recent_moisture_surface is not None else moisture_surface,
         soil_moisture_7_28cm=recent_moisture_root if recent_moisture_root is not None else moisture_root,
         soil_moisture_28_100cm=history.get("soil_moisture_28_to_100cm_mean"),

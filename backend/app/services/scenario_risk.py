@@ -14,6 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.services.historical_susceptibility import get_historical_susceptibility
+from app.services.hazard_model_inference import predict_proxy_scenarios
 
 
 WEATHER_WEIGHT = 0.65
@@ -32,9 +33,9 @@ ANCHOR_FILES = {
         "quality": "MODELLED_NOT_OBSERVED weather anchors",
     },
     "landslide": {
-        "file": MODEL_DIR / "landslide" / "landslide_training.csv",
-        "features": ("rainfall_24h_mm", "rainfall_72h_mm", "rainfall_7d_mm", "max_rainfall_intensity_mm_h"),
-        "quality": "weather fields are synthetically filled",
+        "file": MODEL_DIR / "landslide" / "landslide_training_with_score.csv",
+        "features": ("rainfall_24h_mm", "rainfall_72h_mm", "rainfall_7d_mm"),
+        "quality": "annual district proxy rows; weather values are not verified observations",
     },
     "drought": {
         "file": MODEL_DIR / "drought" / "drought_training.csv",
@@ -74,6 +75,11 @@ def _parse_month(value: str) -> int | None:
     return None
 
 
+def _parse_year(value: str) -> bool:
+    text = str(value or "").strip()
+    return len(text) == 4 and text.isdigit() and 1900 <= int(text) <= 2200
+
+
 @lru_cache(maxsize=1)
 def _load_weather_anchors() -> dict[str, dict[str, Any]]:
     """Read weather-only distributions, grouped by district and calendar season."""
@@ -86,9 +92,9 @@ def _load_weather_anchors() -> dict[str, dict[str, Any]]:
                 for row in reader:
                     district = _district_key(row.get("district", ""))
                     month = _parse_month(row.get("date", ""))
-                    if month is None:
+                    if month is None and not _parse_year(row.get("year", "")):
                         continue
-                    season = _season(month)
+                    season = _season(month) if month is not None else None
                     for feature in config["features"]:
                         try:
                             value = float(row.get(feature, ""))
@@ -96,7 +102,8 @@ def _load_weather_anchors() -> dict[str, dict[str, Any]]:
                             continue
                         if not (value >= 0 and value < float("inf")):
                             continue
-                        for key in ((district, season), (district, "all"), ("*", season), ("*", "all")):
+                        keys = ((district, season), (district, "all"), ("*", season), ("*", "all")) if season else ((district, "all"), ("*", "all"))
+                        for key in keys:
                             buckets.setdefault(key, {}).setdefault(feature, []).append(value)
         except OSError:
             # Missing source files lower confidence; no guessed fallback rows are created.
@@ -235,7 +242,7 @@ def _blend(weather_score: float | None, antecedent_score: float | None) -> float
 
 
 def _apply_susceptibility_blend(hazard: str, result: dict[str, Any], district: str) -> dict[str, Any]:
-    """Apply the requested 60/40 blend while preserving weather-only components."""
+    """Apply the requested 60/40 blend while preserving the model component."""
     weather_score = result.get("score")
     historical = get_historical_susceptibility(hazard, district)
     historical_score = historical.get("score")
@@ -266,7 +273,7 @@ def _apply_susceptibility_blend(hazard: str, result: dict[str, Any], district: s
         "historical_susceptibility_weight": HISTORICAL_SUSCEPTIBILITY_WEIGHT if applied else 0.0,
         "weather_scenario_score": weather_score,
         "historical_susceptibility_score": historical_score,
-        "status": "BLENDED_80_20" if applied else "WEATHER_ONLY_SUSCEPTIBILITY_UNAVAILABLE",
+        "status": "BLENDED_60_40" if applied else "MODEL_ONLY_SUSCEPTIBILITY_UNAVAILABLE",
         "semantics": "Preparedness index out of 100; not a disaster probability.",
     }
     if historical_score is not None:
@@ -281,7 +288,7 @@ def _apply_susceptibility_blend(hazard: str, result: dict[str, Any], district: s
         result.setdefault("data_gaps", []).append("Historical susceptibility layer has coarse or unverified source quality")
     elif historical_score is None:
         result["confidence"] = "LOW"
-        result.setdefault("data_gaps", []).append("Historical susceptibility unavailable; score remains weather-only")
+        result.setdefault("data_gaps", []).append("Historical susceptibility unavailable; model score is shown without the static susceptibility blend")
     return result
 
 
@@ -326,6 +333,52 @@ def _make_rain_scenarios(
     }
 
 
+def _use_updated_model(result: dict[str, Any], features: Any, hazard: str) -> dict[str, Any]:
+    """Use the latest fitted proxy regressor for map coloring when available."""
+    scenarios = result.get("scenarios") or []
+    factors = [float(item.get("precipitation_factor", 1.0)) for item in scenarios] or [0.8, 1.0, 1.2]
+    prediction = predict_proxy_scenarios(features, hazard, factors)
+    if prediction is None:
+        result["model_status"] = "UNAVAILABLE_FALLBACK_SCENARIO"
+        return result
+
+    result["pre_model_weather_scenario_score"] = result.get("score")
+    for scenario, model_scenario in zip(scenarios, prediction["scenarios"]):
+        scenario["index"] = model_scenario["index"]
+        scenario["model_proxy_index"] = model_scenario["index"]
+        scenario["model_profile_count"] = model_scenario["profile_count"]
+    values = [item["index"] for item in prediction["scenarios"]]
+    result["score"] = round(0.25 * values[0] + 0.5 * values[1] + 0.25 * values[2], 1) if len(values) == 3 else prediction["score"]
+    result["weather_component"] = result["score"]
+    result["model_status"] = "UPDATED_PROXY_MODEL"
+    result["model_proxy"] = {key: value for key, value in prediction.items() if key != "scenarios"}
+    if prediction["prediction_horizon_hours"] is not None:
+        result["forecast_window_hours"] = prediction["prediction_horizon_hours"]
+    else:
+        result.pop("forecast_window_hours", None)
+    result["component_breakdown"] = [{
+        "label": "Updated ML proxy model baseline",
+        "score": result["score"],
+        "weight": "60% when historical susceptibility is available",
+        "quality": "LOW · proxy target and imputed/static reference fields",
+    }]
+    result["confidence_score"] = prediction["input_coverage_score"]
+    result["confidence_score_basis"] = (
+        "Percentage of listed weather inputs available from Open-Meteo; not model accuracy. "
+        "Static profile fields may come from proxy training data or training-mean imputation."
+    )
+    result["confidence"] = "LOW"
+    gaps = result.setdefault("data_gaps", [])
+    gaps.append("Model target is a proxy score, not an observed disaster probability")
+    if prediction["missing_live_fields"]:
+        gaps.append("Missing live model inputs: " + ", ".join(prediction["missing_live_fields"]))
+    if prediction["training_mean_imputed_fields"]:
+        gaps.append(f"{len(prediction['training_mean_imputed_fields'])} model input fields were filled from training averages")
+    gaps.append("District score averages constituency reference profiles; local variation is not resolved")
+    result["scenario_spread_source"] = "updated ML proxy model with lower, baseline, and upper rainfall sensitivity inputs"
+    return result
+
+
 def build_scenario_indices(features: Any) -> dict[str, Any]:
     """Return indices normalized to the district/season weather anchors."""
     today = datetime.now(TIMEZONE).date()
@@ -349,6 +402,7 @@ def build_scenario_indices(features: Any) -> dict[str, Any]:
             terrain_missing=hazard == "landslide" and features.terrain_ruggedness is None,
             forecast_window_hours=24 if hazard == "flood" else 72,
         )
+        result = _use_updated_model(result, features, hazard)
         result["level"] = "EXPERIMENTAL_INDEX" if result["score"] is not None else "NOT_AVAILABLE"
         result["historical_anchor"] = anchor["metadata"]
         required_inputs = [
@@ -360,8 +414,9 @@ def build_scenario_indices(features: Any) -> dict[str, Any]:
         ]
         if hazard != "flood":
             required_inputs.insert(1, features.forecast_rain_72h_mm)
-        result["confidence_score"] = _input_coverage_score(required_inputs)
-        result["confidence_score_basis"] = "Percentage of required weather/context inputs available; not prediction accuracy."
+        if result.get("model_status") != "UPDATED_PROXY_MODEL":
+            result["confidence_score"] = _input_coverage_score(required_inputs)
+            result["confidence_score_basis"] = "Percentage of required weather/context inputs available; not prediction accuracy."
         if anchor["metadata"]["sample_count"] < 5:
             result["confidence"] = "LOW"
             result["data_gaps"].append("Fewer than five usable historical weather rows for this reference group")
@@ -433,7 +488,7 @@ def build_scenario_indices(features: Any) -> dict[str, Any]:
             f"Surface soil-moisture dryness component: {surface_dryness:.1f}/100" if surface_dryness is not None else "Surface soil moisture: unavailable",
             f"Root-zone soil-moisture dryness component: {root_dryness:.1f}/100" if root_dryness is not None else "Root-zone soil moisture: unavailable",
             f"Consecutive dry days: {features.cdd_count}" if features.cdd_count is not None else "Consecutive dry days: unavailable",
-            "Historical training CSV weather fields adjust scenario spread only; their proxy/synthetic targets are not used as event truth.",
+            "Model target is a proxy score; it is not a verified future drought event label.",
         ],
         "component_breakdown": [
             {"label": "Forecast rainfall vs ET₀ (30/90 day)", "score": round(weather_component, 1) if weather_component is not None else None, "weight": "65% forecast component"},
@@ -477,6 +532,7 @@ def build_scenario_indices(features: Any) -> dict[str, Any]:
             "rainfall_90d_mm": _historical_stats(distributions.get("rainfall_90d_mm")),
         },
     }
+    drought_result = _use_updated_model(drought_result, features, "drought")
     hazards["drought"] = _apply_susceptibility_blend("drought", drought_result, features.location_name)
 
     available = [item["score"] for item in hazards.values() if item["score"] is not None]
@@ -492,13 +548,14 @@ def build_scenario_indices(features: Any) -> dict[str, Any]:
         "confidence": "LOW" if any(item["confidence"] == "LOW" for item in hazards.values()) else "LIMITED",
         "hazards_available": complete,
         "formula": {
-            "live_weather_scenario_weight": LIVE_WEATHER_INDEX_WEIGHT,
+            "live_model_score_weight": LIVE_WEATHER_INDEX_WEIGHT,
             "historical_susceptibility_weight": HISTORICAL_SUSCEPTIBILITY_WEIGHT,
-            "weather_forecast_weight_within_live_scenario": WEATHER_WEIGHT,
-            "recent_weather_context_weight_within_live_scenario": ANTECEDENT_WEIGHT,
+            "fallback_weather_forecast_weight": WEATHER_WEIGHT,
+            "fallback_recent_weather_context_weight": ANTECEDENT_WEIGHT,
         },
-        "scenario_method": "Precipitation sensitivity cases use district/season historical weather spread where available. Each weather scenario is blended 60/40 with the static historical susceptibility index when that source has a district value. Scenarios are simulated, not observed hazard events.",
-        "historical_data_note": "Static susceptibility layers contribute 40% to the preparedness index where available. Their source, spatial resolution, and quality are reported per hazard; source scores are not disaster probabilities. Training event labels and risk targets are not used.",
+        "scenario_method": "Updated fitted proxy models score lower, baseline, and upper rainfall-sensitivity inputs. Each model scenario is blended 60/40 with the static historical susceptibility index when that source has a district value. This is a preparedness index, not a disaster probability.",
+        "historical_data_note": "Updated model outputs use live weather plus constituency reference profiles from proxy datasets. Where available, static susceptibility contributes the remaining 40%; all source limitations are reported per hazard.",
+        "model_hazards_used": [name for name, item in hazards.items() if item.get("model_status") == "UPDATED_PROXY_MODEL"],
         "limitations": [
             "Index values are not percentages or probabilities of a disaster.",
             "Historical weather anchors include modeled, proxy, or synthetically filled values and are not observed hazard outcomes.",

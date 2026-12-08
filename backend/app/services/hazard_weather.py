@@ -1,4 +1,4 @@
-"""Open-Meteo inputs for the constituency-level drought and landslide pipeline.
+"""Open-Meteo inputs for district hazard indices and current model inference.
 
 These are weather observations/reanalysis and forecasts, not trained model
 predictions. Keep that distinction in API responses and downstream UI.
@@ -65,7 +65,7 @@ def get_hazard_weather(latitude: float, longitude: float) -> dict[str, Any]:
     # Reanalysis is delayed; end at D-5 to avoid silently presenting missing
     # latest days as zero rainfall.
     archive_end = today - timedelta(days=5)
-    archive_start = archive_end - timedelta(days=89)
+    archive_start = archive_end - timedelta(days=179)
     base = {
         "latitude": latitude,
         "longitude": longitude,
@@ -86,7 +86,7 @@ def get_hazard_weather(latitude: float, longitude: float) -> dict[str, Any]:
         forecast = _fetch_json(OPEN_METEO_FORECAST_URL, {
             "latitude": latitude,
             "longitude": longitude,
-            "hourly": "precipitation,precipitation_probability,soil_moisture_0_to_7cm,temperature_2m,relative_humidity_2m,et0_fao_evapotranspiration",
+            "hourly": "precipitation,precipitation_probability,soil_moisture_0_to_7cm,temperature_2m,relative_humidity_2m,cloud_cover,wind_speed_10m,et0_fao_evapotranspiration",
             # Five recent modelled days help repair the archive's known D-5 lag.
             "past_hours": 120,
             "forecast_hours": 72,
@@ -107,6 +107,8 @@ def get_hazard_weather(latitude: float, longitude: float) -> dict[str, Any]:
             "soil_moisture_0_to_7cm": hourly.get("soil_moisture_0_to_7cm", []),
             "temperature_2m_c": hourly.get("temperature_2m", []),
             "relative_humidity_2m_pct": hourly.get("relative_humidity_2m", []),
+            "cloud_cover_pct": hourly.get("cloud_cover", []),
+            "wind_speed_10m_kmh": hourly.get("wind_speed_10m", []),
             "et0_fao_evapotranspiration_mm": hourly.get("et0_fao_evapotranspiration", []),
             "forecast_hours": 72,
             "recent_5d_precipitation_mm": _sum(recent_rain, 0, None) if recent_complete else None,
@@ -132,12 +134,12 @@ def get_hazard_weather(latitude: float, longitude: float) -> dict[str, Any]:
         # Archive is hourly. The requested window ends on the latest complete
         # reanalysis date, so these are explicitly dated historical summaries.
         history = {}
-        for days in (1, 3, 5, 7, 14, 30, 90):
+        for days in (1, 3, 5, 7, 14, 30, 60, 90, 180):
             count = days * 24
             history[f"rainfall_{days}d_mm"] = _sum(hourly_values, max(0, len(hourly_values) - count), len(hourly_values))
         recent_rain_5d = base.get("forecast", {}).get("recent_5d_precipitation_mm")
         if recent_rain_5d is not None:
-            for days in (7, 30, 90):
+            for days in (7, 30, 60, 90, 180):
                 total = history.get(f"rainfall_{days}d_mm")
                 start = max(0, len(hourly_values) - days * 24)
                 oldest_stale = _sum(hourly_values, start, start + 5 * 24)

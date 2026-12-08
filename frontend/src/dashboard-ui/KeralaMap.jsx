@@ -506,8 +506,8 @@ export default function KeralaMap({
       <div className="map-legend">
         <div className="legend-head">
           <span className="legend-title">{selectedLayer}</span>
-          <span className="legend-tag" title="Preparedness index out of 100: 60% live weather scenario and 40% historical susceptibility where available. Not a disaster probability or official warning.">
-            {riskMapLoading ? "Loading weather scenarios" : getDistrictLayerProvenance(selectedLayer, riskByDistrict) === "MODEL_OUTPUT" ? "Validated model data" : getDistrictLayerProvenance(selectedLayer, riskByDistrict) === "EXPERIMENTAL_INDEX" ? "60% weather · 40% history · not probability" : "Live data unavailable"}
+          <span className="legend-tag" title="Experimental preparedness index: 60% updated model proxy score and 40% historical susceptibility where available. Scores are not disaster probabilities or official warnings.">
+            {riskMapLoading ? "Loading ML scenarios" : getDistrictLayerProvenance(selectedLayer, riskByDistrict) === "MODEL_OUTPUT" ? "Validated model data" : getDistrictLayerProvenance(selectedLayer, riskByDistrict) === "EXPERIMENTAL_INDEX" ? "60% model · 40% history · not probability" : "Live data unavailable"}
           </span>
         </div>
         <ul className="legend-list">
